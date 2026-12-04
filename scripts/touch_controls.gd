@@ -30,13 +30,12 @@ var _btn_jump_radius: float = 42.0
 var _btn_crouch_center: Vector2 = Vector2.ZERO
 var _btn_crouch_radius: float = 40.0
 
-var _font: Font
+var _font: Font = preload("res://assets/fonts/korean_font.ttf")
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_font = ThemeDB.fallback_font
 	_update_layout()
 
 
