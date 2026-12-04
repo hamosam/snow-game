@@ -1,0 +1,53 @@
+[gd_scene format=3 uid="uid://omnop1fqu6os"]
+
+[ext_resource type="Shape3D" path="res://terrain/snow_park_heightmap.tres" id="2_lquwl"]
+[ext_resource type="Script" uid="uid://bms7ap2gdhsno" path="res://scripts/first_person_player.gd" id="3_7mycd"]
+[ext_resource type="Environment" path="res://terrain/snow_environment.tres" id="4_272bh"]
+[ext_resource type="ArrayMesh" path="res://terrain/snow_park_mobile.res" id="5_7mycd"]
+[ext_resource type="Script" uid="uid://df8wfiu0r2ftd" path="res://scripts/snowball_game_manager.gd" id="5_lquwl"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_5vw27"]
+radius = 0.35
+height = 1.75
+
+[node name="Main" type="Node3D" unique_id=1891401000]
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=922654168]
+transform = Transform3D(0.81915206, -0.4055798, 0.4055798, 0, 0.70710677, 0.70710677, -0.57357645, -0.579228, 0.579228, 0, 0, 0)
+light_color = Color(1, 0.9647059, 0.91764706, 1)
+light_energy = 0.72
+shadow_enabled = true
+directional_shadow_mode = 0
+directional_shadow_max_distance = 55.0
+
+[node name="TerrainCollider" type="StaticBody3D" parent="." unique_id=1904475808]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TerrainCollider" unique_id=1344961353]
+transform = Transform3D(0.234375, 0, 0, 0, 0.234375, 0, 0, 0, 0.234375, 0, 0, 0)
+shape = ExtResource("2_lquwl")
+
+[node name="Player" type="CharacterBody3D" parent="." unique_id=2140796821]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 15)
+script = ExtResource("3_7mycd")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player" unique_id=929095661]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.875, 0)
+shape = SubResource("CapsuleShape3D_5vw27")
+
+[node name="Head" type="Node3D" parent="Player" unique_id=213682380]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
+
+[node name="Camera3D" type="Camera3D" parent="Player/Head" unique_id=786289754]
+current = true
+far = 500.0
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=842525601]
+environment = ExtResource("4_272bh")
+
+[node name="GameManager" type="Node" parent="." unique_id=1273604022]
+script = ExtResource("5_lquwl")
+
+[node name="SnowPark" type="MeshInstance3D" parent="." unique_id=1112202811]
+transform = Transform3D(60, 0, 0, 0, 60, 0, 0, 0, 60, 0, 0, 0)
+gi_mode = 0
+mesh = ExtResource("5_7mycd")

@@ -1,0 +1,30 @@
+[gd_resource type="Environment" format=3]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_snow"]
+sky_top_color = Color(0.24, 0.48, 0.82, 1)
+sky_horizon_color = Color(0.72, 0.84, 0.95, 1)
+sky_curve = 0.22
+ground_bottom_color = Color(0.55, 0.66, 0.78, 1)
+ground_horizon_color = Color(0.72, 0.84, 0.95, 1)
+sun_angle_max = 26.0
+sun_curve = 0.14
+
+[sub_resource type="Sky" id="Sky_snow"]
+sky_material = SubResource("ProceduralSkyMaterial_snow")
+
+[resource]
+background_mode = 2
+sky = SubResource("Sky_snow")
+ambient_light_source = 3
+ambient_light_color = Color(0.68, 0.8, 0.94, 1)
+ambient_light_sky_contribution = 0.55
+ambient_light_energy = 0.45
+tonemap_mode = 2
+tonemap_exposure = 0.82
+tonemap_white = 1.4
+fog_enabled = true
+fog_light_color = Color(0.74, 0.84, 0.95, 1)
+fog_light_energy = 0.85
+fog_sun_scatter = 0.2
+fog_density = 0.0045
+fog_sky_affect = 0.55

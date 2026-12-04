@@ -1,0 +1,14 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+/build/
+/index.*
+
+# Unused heavy source assets (replaced by optimized terrain/snow_park_mobile.res and assets/santa_rigged/)
+snow park 3d model.glb
+snow park 3d model.glb.import
+assets/santa/
+
+# Editor-only plugin
+addons/godot_ai/
+addons/.godot_ai_update/

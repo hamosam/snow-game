@@ -1,0 +1,22 @@
+[gd_scene format=3 uid="uid://by5slk8dug0u6"]
+
+[ext_resource type="Script" uid="uid://hfb26iyx6n2j" path="res://scripts/santa_enemy.gd" id="1_0kc3t"]
+[ext_resource type="PackedScene" path="res://assets/santa_rigged/tripo_convert_74441cf0-2f50-4259-8290-5bff8f450874.fbx" id="2_rigged"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_dqlfr"]
+radius = 0.55
+height = 1.85
+
+[node name="SantaEnemy" type="CharacterBody3D" unique_id=1676740496]
+script = ExtResource("1_0kc3t")
+
+[node name="ModelPivot" type="Node3D" parent="." unique_id=1593508188]
+
+[node name="SantaModel" parent="ModelPivot" unique_id=536794622 instance=ExtResource("2_rigged")]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=350593801]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.925, 0)
+shape = SubResource("CapsuleShape3D_dqlfr")
+
+[node name="ThrowPoint" type="Marker3D" parent="." unique_id=1202831054]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.55, 1.35, -0.55)
