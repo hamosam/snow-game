@@ -20,6 +20,7 @@ var _joy_radius: float = 78.0
 var _look_finger: int = -1
 var _throw_finger: int = -1
 var _throw_held: bool = false
+var _pointer_last_pos: Dictionary = {}  # finger_idx -> Vector2
 
 var _btn_throw_center: Vector2 = Vector2.ZERO
 var _btn_throw_radius: float = 64.0
@@ -69,6 +70,7 @@ func reset_inputs() -> void:
 	_look_finger = -1
 	_throw_finger = -1
 	_throw_held = false
+	_pointer_last_pos.clear()
 	move_vector = Vector2.ZERO
 	sprint_active = false
 	crouch_active = false
@@ -94,18 +96,22 @@ func _input(event: InputEvent) -> void:
 		_handle_pointer_press(st.index, st.position, st.pressed)
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
-		_handle_pointer_drag(sd.index, sd.position, sd.relative)
+		_handle_pointer_drag(sd.index, sd.position)
 	elif event is InputEventMouseButton:
-		# Allow desktop mouse preview when tablet touch UI is enabled on PC
+		# Desktop mouse preview only — ignore touch-emulated mouse events (DEVICE_ID_EMULATION = -1)
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			if _is_over_touch_zone_or_active(mb.position, mb.pressed):
 				_handle_pointer_press(99, mb.position, mb.pressed)
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			if _joy_finger == 99 or _look_finger == 99 or _throw_finger == 99:
-				_handle_pointer_drag(99, mm.position, mm.relative)
+				_handle_pointer_drag(99, mm.position)
 
 
 func _is_over_touch_zone_or_active(pos: Vector2, pressed: bool) -> bool:
@@ -120,6 +126,7 @@ func _is_over_touch_zone_or_active(pos: Vector2, pressed: bool) -> bool:
 func _handle_pointer_press(idx: int, pos: Vector2, pressed: bool) -> void:
 	var s: Vector2 = get_viewport_rect().size
 	if pressed:
+		_pointer_last_pos[idx] = pos
 		# Action buttons first
 		if pos.distance_to(_btn_throw_center) <= _btn_throw_radius * 1.18:
 			_throw_finger = idx
@@ -156,6 +163,7 @@ func _handle_pointer_press(idx: int, pos: Vector2, pressed: bool) -> void:
 			_look_finger = idx
 			return
 	else:
+		_pointer_last_pos.erase(idx)
 		if idx == _joy_finger:
 			_joy_finger = -1
 			move_vector = Vector2.ZERO
@@ -170,7 +178,11 @@ func _handle_pointer_press(idx: int, pos: Vector2, pressed: bool) -> void:
 			_look_finger = -1
 
 
-func _handle_pointer_drag(idx: int, pos: Vector2, rel: Vector2) -> void:
+func _handle_pointer_drag(idx: int, pos: Vector2) -> void:
+	var prev_pos: Vector2 = _pointer_last_pos.get(idx, pos)
+	var rel: Vector2 = pos - prev_pos
+	_pointer_last_pos[idx] = pos
+
 	if idx == _joy_finger:
 		var delta: Vector2 = pos - _joy_origin
 		var len_d: float = delta.length()
@@ -182,6 +194,9 @@ func _handle_pointer_drag(idx: int, pos: Vector2, rel: Vector2) -> void:
 		sprint_active = (len_d >= _joy_radius * 0.85 and move_vector.y < -0.35)
 		queue_redraw()
 	elif idx == _look_finger or idx == _throw_finger:
+		# Guard against single-frame coordinate spikes on mobile browsers
+		if rel.length_squared() > 140.0 * 140.0:
+			return
 		# Aim while dragging right half OR while holding Throw button!
 		look_dragged.emit(rel)
 

@@ -24,7 +24,7 @@ const SNOWBALL_SCRIPT := preload("res://scripts/snowball.gd")
 
 @export_group("Camera & Feel")
 @export var mouse_sensitivity: float = 0.0022
-@export var touch_sensitivity: float = 0.0044
+@export var touch_sensitivity: float = 0.0036
 @export var standing_eye_height: float = 1.55
 @export var crouching_eye_height: float = 0.92
 @export var base_fov: float = 75.0
