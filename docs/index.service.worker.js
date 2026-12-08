@@ -4,9 +4,9 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1796703392|2550124192';
+const CACHE_VERSION = '1796704213|3370799521';
 /** @type {string} */
-const CACHE_PREFIX = 'snow-sw-cache-';
+const CACHE_PREFIX = '하모쌤의 스노우 파크-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 /** @type {string} */
 const OFFLINE_URL = 'index.offline.html';

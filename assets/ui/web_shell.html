@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="ko">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>하모쌤의 스노우 파크</title>
+		<style>
+* {
+	box-sizing: border-box;
+}
+
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	width: 100%;
+	height: 100%;
+}
+
+body {
+	color: #f4f9ff;
+	background: #071226;
+	font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	background:
+		radial-gradient(ellipse 80% 55% at 22% 18%, rgba(48, 213, 200, 0.28), transparent 65%),
+		radial-gradient(ellipse 75% 50% at 78% 22%, rgba(92, 138, 255, 0.30), transparent 65%),
+		radial-gradient(ellipse 90% 45% at 50% 95%, rgba(165, 222, 255, 0.16), transparent 60%),
+		linear-gradient(170deg, #061022 0%, #0b1c3a 48%, #102a4c 100%);
+	z-index: 10;
+	visibility: hidden;
+	transition: opacity 0.35s ease;
+}
+
+#snow-layer {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.snowflake {
+	position: absolute;
+	top: -12px;
+	border-radius: 50%;
+	background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(210, 240, 255, 0.25) 70%, transparent 100%);
+	animation: snow-fall linear infinite;
+}
+
+@keyframes snow-fall {
+	0% {
+		transform: translate3d(0, -10vh, 0);
+		opacity: 0;
+	}
+	12% {
+		opacity: 0.9;
+	}
+	88% {
+		opacity: 0.85;
+	}
+	100% {
+		transform: translate3d(28px, 108vh, 0);
+		opacity: 0;
+	}
+}
+
+.loader-card {
+	position: relative;
+	width: min(440px, 88vw);
+	padding: 32px 28px 28px;
+	border-radius: 24px;
+	background: rgba(14, 32, 64, 0.44);
+	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: blur(14px);
+	border: 1.5px solid rgba(190, 234, 255, 0.38);
+	box-shadow:
+		0 20px 50px rgba(2, 8, 22, 0.55),
+		inset 0 1px 0 rgba(255, 255, 255, 0.25);
+	text-align: center;
+	z-index: 2;
+}
+
+.badge-snow {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 56px;
+	height: 56px;
+	margin-bottom: 12px;
+	border-radius: 18px;
+	background: linear-gradient(135deg, rgba(72, 198, 255, 0.28), rgba(130, 160, 255, 0.22));
+	border: 1px solid rgba(175, 232, 255, 0.45);
+	font-size: 28px;
+	box-shadow: 0 6px 20px rgba(45, 175, 255, 0.24);
+	animation: float-icon 2.8s ease-in-out infinite;
+}
+
+@keyframes float-icon {
+	0%, 100% { transform: translateY(0px); }
+	50% { transform: translateY(-5px); }
+}
+
+.game-title {
+	margin: 0;
+	font-size: clamp(24px, 5vw, 32px);
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: #ffffff;
+	text-shadow: 0 2px 14px rgba(56, 178, 255, 0.55);
+}
+
+.game-sub {
+	margin: 6px 0 22px;
+	font-size: 13.5px;
+	color: rgba(210, 238, 255, 0.86);
+}
+
+#status-progress-wrap {
+	display: none;
+}
+
+.progress-row {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	margin-bottom: 9px;
+	font-size: 13.5px;
+	color: #d9f1ff;
+}
+
+#status-percent {
+	font-weight: 700;
+	color: #7ee3ff;
+}
+
+.progress-track {
+	width: 100%;
+	height: 12px;
+	border-radius: 999px;
+	background: rgba(6, 16, 34, 0.72);
+	border: 1px solid rgba(165, 220, 255, 0.25);
+	overflow: hidden;
+	position: relative;
+}
+
+#status-progress-fill {
+	width: 0%;
+	height: 100%;
+	border-radius: 999px;
+	background: linear-gradient(90deg, #3ec6ff 0%, #6ee7ff 50%, #9ab6ff 100%);
+	box-shadow: 0 0 14px rgba(78, 206, 255, 0.65);
+	transition: width 0.16s ease-out;
+}
+
+#status-progress-fill.indeterminate {
+	width: 42% !important;
+	animation: indeterminate-slide 1.25s ease-in-out infinite;
+}
+
+@keyframes indeterminate-slide {
+	0% { transform: translateX(-110%); }
+	100% { transform: translateX(260%); }
+}
+
+.loading-tip {
+	margin-top: 14px;
+	font-size: 12px;
+	color: rgba(186, 220, 248, 0.72);
+}
+
+#status-notice {
+	display: none;
+	margin-top: 14px;
+	background-color: rgba(125, 42, 58, 0.78);
+	border-radius: 12px;
+	border: 1px solid rgba(255, 130, 150, 0.55);
+	color: #ffeef1;
+	font-size: 13.5px;
+	line-height: 1.45;
+	padding: 12px 14px;
+	text-align: center;
+}
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			JavaScript가 필요합니다.
+		</noscript>
+
+		<div id="status">
+			<div id="snow-layer" aria-hidden="true"></div>
+			<div class="loader-card">
+				<div class="badge-snow">❄️</div>
+				<h1 class="game-title">하모쌤의 스노우 파크</h1>
+				<p class="game-sub">오로라 설원 실시간 눈싸움</p>
+
+				<div id="status-progress-wrap">
+					<div class="progress-row">
+						<span id="status-text">로딩 중...</span>
+						<span id="status-percent">0%</span>
+					</div>
+					<div class="progress-track">
+						<div id="status-progress-fill"></div>
+					</div>
+					<div class="loading-tip" id="status-size">잠시만 기다려 주세요</div>
+				</div>
+
+				<div id="status-notice"></div>
+			</div>
+		</div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const snowLayer = document.getElementById('snow-layer');
+	for (let i = 0; i < 24; i++) {
+		const f = document.createElement('span');
+		f.className = 'snowflake';
+		const size = 4 + Math.random() * 6;
+		f.style.width = size + 'px';
+		f.style.height = size + 'px';
+		f.style.left = (Math.random() * 100) + '%';
+		f.style.animationDuration = (4.5 + Math.random() * 5.5) + 's';
+		f.style.animationDelay = (-Math.random() * 8) + 's';
+		snowLayer.appendChild(f);
+	}
+
+	const statusOverlay = document.getElementById('status');
+	const progressWrap = document.getElementById('status-progress-wrap');
+	const progressFill = document.getElementById('status-progress-fill');
+	const statusText = document.getElementById('status-text');
+	const statusPercent = document.getElementById('status-percent');
+	const statusSize = document.getElementById('status-size');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.style.opacity = '0';
+			initializing = false;
+			setTimeout(() => {
+				statusOverlay.remove();
+			}, 360);
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		progressWrap.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('알 수 없는 오류가 발생했습니다.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			const missingMsg = '실행에 필요한 브라우저 기능이 부족합니다:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					const pct = Math.min(100, Math.round((current / total) * 100));
+					progressFill.classList.remove('indeterminate');
+					progressFill.style.width = pct + '%';
+					statusPercent.textContent = pct + '%';
+					if (pct >= 100) {
+						statusText.textContent = '설원 준비 중...';
+						statusSize.textContent = '잠시 후 로비로 입장합니다';
+					} else {
+						statusText.textContent = '로딩 중...';
+						const curMb = (current / (1024 * 1024)).toFixed(1);
+						const totMb = (total / (1024 * 1024)).toFixed(1);
+						statusSize.textContent = curMb + ' MB / ' + totMb + ' MB';
+					}
+				} else {
+					progressFill.classList.add('indeterminate');
+					statusText.textContent = '로딩 중...';
+					statusPercent.textContent = '';
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
