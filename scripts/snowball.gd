@@ -8,6 +8,7 @@ const SNOW_BURST_SCRIPT := preload("res://scripts/snow_burst.gd")
 var velocity: Vector3 = Vector3.ZERO
 var damage: float = 20.0
 var is_player_snowball: bool = true
+var is_remote_visual: bool = false
 var shooter: Node = null
 var radius: float = 0.14
 var freeze_duration: float = 0.0
@@ -35,12 +36,14 @@ func setup(
 	owner_node: Node,
 	ball_radius: float = 0.14,
 	p_freeze_duration: float = 0.0,
-	p_splash_radius: float = 0.0
+	p_splash_radius: float = 0.0,
+	p_remote_visual: bool = false
 ) -> void:
 	global_position = start_pos
 	velocity = launch_vel
 	damage = dmg
 	is_player_snowball = from_player
+	is_remote_visual = p_remote_visual
 	shooter = owner_node
 	radius = ball_radius
 	freeze_duration = p_freeze_duration
@@ -157,8 +160,14 @@ func _on_impact(collider: Object, hit_pos: Vector3, hit_normal: Vector3) -> void
 	var burst_count: int = 16 if splash_radius > 0.0 else (10 if is_player_snowball else 7)
 	_spawn_snow_burst(hit_pos, hit_normal, burst_count, is_icy, splash_radius > 0.0)
 
+	if is_remote_visual:
+		SnowSfx.play_2d(self, "snow_impact", -15.0, randf_range(0.88, 1.12))
+		queue_free()
+		return
+
 	if is_player_snowball:
 		var direct_enemy: Node = null
+		var direct_remote: Node = null
 		var any_killed: bool = false
 		var any_headshot: bool = false
 		var any_hit: bool = false
@@ -169,6 +178,15 @@ func _on_impact(collider: Object, hit_pos: Vector3, hit_normal: Vector3) -> void
 			any_hit = true
 			any_killed = bool(res.get("killed", false))
 			any_headshot = bool(res.get("headshot", false))
+		elif is_instance_valid(collider) and collider.is_in_group("remote_players") and collider.get("is_alive"):
+			direct_remote = collider as Node
+			var is_hs: bool = collider.is_headshot_at(hit_pos)
+			var final_dmg: float = damage * (2.0 if is_hs else 1.0)
+			collider.show_hit_feedback(is_hs)
+			any_hit = true
+			any_headshot = is_hs
+			if is_instance_valid(shooter) and shooter.has_method("on_pvp_hit_confirmed"):
+				shooter.on_pvp_hit_confirmed(collider.peer_id, final_dmg, is_hs, freeze_duration, velocity.normalized())
 
 		# Splash AOE damage / freeze
 		if splash_radius > 0.0:
@@ -185,6 +203,19 @@ func _on_impact(collider: Object, hit_pos: Vector3, hit_normal: Vector3) -> void
 						any_hit = true
 						if bool(s_res.get("killed", false)):
 							any_killed = true
+			for rnode in get_tree().get_nodes_in_group("remote_players"):
+				if not is_instance_valid(rnode) or rnode == direct_remote or not rnode.get("is_alive"):
+					continue
+				if rnode is Node3D:
+					var r_center: Vector3 = (rnode as Node3D).global_position + Vector3(0.0, 0.9, 0.0)
+					var d2: float = r_center.distance_to(hit_pos)
+					if d2 <= splash_radius:
+						var falloff2: float = lerpf(0.85, 0.4, d2 / splash_radius)
+						var push2: Vector3 = (r_center - hit_pos).normalized()
+						rnode.show_hit_feedback(false)
+						any_hit = true
+						if is_instance_valid(shooter) and shooter.has_method("on_pvp_hit_confirmed"):
+							shooter.on_pvp_hit_confirmed(rnode.peer_id, damage * falloff2, false, freeze_duration, push2)
 
 		if any_hit:
 			if is_instance_valid(shooter) and shooter.has_method("on_hit_confirmed"):

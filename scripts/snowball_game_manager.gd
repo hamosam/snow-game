@@ -4,8 +4,21 @@ const SANTA_SCENE := preload("res://scenes/santa_enemy.tscn")
 const TOUCH_CONTROLS_SCRIPT := preload("res://scripts/touch_controls.gd")
 const GIFT_SCRIPT := preload("res://scripts/gift_pickup.gd")
 const SNOWFALL_SCRIPT := preload("res://scripts/snowfall_fx.gd")
+const REMOTE_PLAYER_SCRIPT := preload("res://scripts/remote_player.gd")
+const SNOWBALL_SCRIPT := preload("res://scripts/snowball.gd")
+const NETWORK_SCRIPT := preload("res://scripts/network_manager.gd")
 
 const TOTAL_CAMPAIGN_ROUNDS: int = 5
+const HOST_CREATE_PASSWORD: String = "hamosamsnow"
+
+const PVP_SPAWN_POINTS: Array[Vector3] = [
+	Vector3(0.0, 0.85, 14.5),
+	Vector3(0.0, 0.85, -14.5),
+	Vector3(-11.0, 0.85, 0.0),
+	Vector3(11.0, 0.85, 0.0),
+	Vector3(-9.0, 0.85, -11.5),
+	Vector3(9.0, 0.85, 11.5),
+]
 
 const ARENA_SPAWN_POINTS: Array[Vector3] = [
 	Vector3(-8.5, 0.8, -14.0),
@@ -45,8 +58,15 @@ var player: CharacterBody3D
 var sun: DirectionalLight3D
 var world_env: WorldEnvironment
 var enemies_container: Node3D
+var remotes_container: Node3D
 var pickups_container: Node3D
 var snowfall: MultiMeshInstance3D
+var net: Node
+
+var is_pvp_mode: bool = false
+var _in_lobby: bool = true
+var _remote_avatars: Dictionary = {}  # peer_id -> CharacterBody3D
+var _net_send_timer: float = 0.0
 
 var current_round: int = 0
 var score: int = 0
@@ -94,8 +114,23 @@ var _overlay_panel: ColorRect
 var _overlay_title: Label
 var _overlay_stats: Label
 var _continue_btn: Button
+var _lobby_btn: Button
 var _hint_panel: PanelContainer
 var _hud_visible: bool = true
+
+# Lobby UI
+var _lobby_overlay: ColorRect
+var _lobby_menu_box: VBoxContainer
+var _lobby_room_box: VBoxContainer
+var _nick_input: LineEdit
+var _code_input: LineEdit
+var _host_pw_box: HBoxContainer
+var _host_pw_input: LineEdit
+var _room_code_label: Label
+var _room_status_label: Label
+var _room_players_label: Label
+var _host_start_btn: Button
+var _lobby_status_label: Label
 
 
 func _ready() -> void:
@@ -107,6 +142,10 @@ func _ready() -> void:
 	enemies_container.name = "Enemies"
 	get_parent().call_deferred("add_child", enemies_container)
 
+	remotes_container = Node3D.new()
+	remotes_container.name = "RemotePlayers"
+	get_parent().call_deferred("add_child", remotes_container)
+
 	pickups_container = Node3D.new()
 	pickups_container.name = "Pickups"
 	get_parent().call_deferred("add_child", pickups_container)
@@ -116,14 +155,32 @@ func _ready() -> void:
 	snowfall.target = player
 	get_parent().call_deferred("add_child", snowfall)
 
+	net = NETWORK_SCRIPT.new()
+	net.name = "NetworkManager"
+	add_child(net)
+	net.status_changed.connect(_on_net_status_changed)
+	net.room_ready.connect(_on_net_room_ready)
+	net.roster_updated.connect(_on_net_roster_updated)
+	net.match_started.connect(_on_pvp_match_started)
+	net.round_started.connect(_on_pvp_round_started)
+	net.round_ended.connect(_on_pvp_round_ended)
+	net.remote_state_received.connect(_on_remote_state_received)
+	net.remote_throw_received.connect(_on_remote_throw_received)
+	net.remote_hit_received.connect(_on_remote_hit_received)
+	net.player_eliminated_received.connect(_on_player_eliminated_received)
+
 	touch_ui_enabled = OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios") or DisplayServer.is_touchscreen_available()
 	_build_hud()
+	_build_lobby_ui()
 
 	if player:
 		player.hp_changed.connect(_on_player_hp_changed)
 		player.player_died.connect(_on_player_died)
+		player.player_died_from.connect(_on_player_died_from)
 		player.snowball_thrown.connect(_on_snowball_thrown)
 		player.hit_confirmed.connect(_on_hit_confirmed)
+		player.pvp_snowball_fired.connect(_on_pvp_snowball_fired)
+		player.pvp_hit_landed.connect(_on_pvp_hit_landed)
 		player.charge_changed.connect(_on_charge_changed)
 		player.damage_taken.connect(_on_damage_taken)
 		player.mouse_capture_changed.connect(_on_mouse_capture_changed)
@@ -131,8 +188,7 @@ func _ready() -> void:
 		player.buff_status_changed.connect(_on_buff_status_changed)
 		_on_player_hp_changed(player.hp, player.max_hp)
 
-	_apply_touch_mode(touch_ui_enabled)
-	call_deferred("_start_new_game")
+	call_deferred("_enter_lobby")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -143,8 +199,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hint_panel.visible = _hud_visible and not touch_ui_enabled
 		elif event.keycode == KEY_T:
 			_apply_touch_mode(not touch_ui_enabled)
-		elif event.keycode == KEY_R and _game_ended:
-			_start_new_game()
+		elif event.keycode == KEY_R and _game_ended and not _in_lobby:
+			if is_pvp_mode:
+				if net and net.is_host:
+					net.host_start_match()
+			else:
+				_start_new_game()
 
 
 func _process(delta: float) -> void:
@@ -177,28 +237,40 @@ func _process(delta: float) -> void:
 		if _damage_vignette:
 			_damage_vignette.color = Color(0.75, 0.14, 0.2, _damage_flash_alpha * 0.45)
 
+	# Send local player transform to PvP peers at 15 Hz
+	if is_pvp_mode and not _in_lobby and net and net.is_connected_to_room and net.match_active and player:
+		_net_send_timer += delta
+		if _net_send_timer >= 0.066:
+			_net_send_timer = 0.0
+			net.send_my_state(player.global_position, player.rotation.y, player._is_crouching, player.hp)
+
 
 func _apply_touch_mode(enabled: bool) -> void:
 	touch_ui_enabled = enabled
+	var active_play: bool = not _in_lobby and not _choosing_upgrade and not _game_ended
 	if _touch_toggle_btn:
 		_touch_toggle_btn.text = "태블릿 터치: ON (T)" if enabled else "태블릿 터치: OFF (T)"
 	if _touch_controls:
-		_touch_controls.visible = enabled and not _choosing_upgrade and not _game_ended
-		if not enabled:
+		_touch_controls.visible = enabled and active_play
+		if not enabled or not active_play:
 			_touch_controls.reset_inputs()
 	if _hint_panel:
-		_hint_panel.visible = _hud_visible and not enabled
+		_hint_panel.visible = _hud_visible and not enabled and active_play
 	if _special_label and _special_label.get_parent():
-		_special_label.get_parent().visible = not enabled
+		_special_label.get_parent().visible = not enabled and active_play
 	if player:
-		player.set_touch_mode(enabled)
+		player.set_touch_mode(enabled and active_play)
 	if _crosshair_root:
-		_crosshair_root.visible = (enabled or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and not _choosing_upgrade and not _game_ended
+		_crosshair_root.visible = (enabled or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and active_play
 	if _mouse_prompt:
-		_mouse_prompt.visible = (not enabled) and (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED) and not _choosing_upgrade and not _game_ended
+		_mouse_prompt.visible = (not enabled) and (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED) and active_play
 
 
 func _start_new_game() -> void:
+	is_pvp_mode = false
+	_in_lobby = false
+	if _lobby_overlay:
+		_lobby_overlay.visible = false
 	_clear_all_dynamic_nodes()
 	current_round = 0
 	score = 0
@@ -589,6 +661,8 @@ func _on_upgrade_selected(upgrade_id: String) -> void:
 
 
 func _on_player_died() -> void:
+	if is_pvp_mode:
+		return
 	if _game_ended:
 		return
 	_game_ended = true
@@ -599,6 +673,20 @@ func _on_player_died() -> void:
 		_touch_controls.visible = false
 	SnowSfx.play_2d(self, "game_over", -4.0)
 	_show_result_overlay(false)
+
+
+func _on_player_died_from(attacker_id: String) -> void:
+	if not is_pvp_mode or _game_ended:
+		return
+	if _touch_controls:
+		_touch_controls.reset_inputs()
+		_touch_controls.visible = false
+	if _crosshair_root:
+		_crosshair_root.visible = false
+	_show_banner("쓰러졌습니다!", "라운드가 끝날 때까지 관전 중...", 2.6)
+	SnowSfx.play_2d(self, "game_over", -6.0)
+	if net:
+		net.send_eliminated(attacker_id)
 
 
 func _on_snowball_thrown() -> void:
@@ -685,13 +773,28 @@ func _on_player_hp_changed(cur_hp: float, max_hp_val: float) -> void:
 
 
 func _on_mouse_capture_changed(captured: bool) -> void:
+	var active_play: bool = not _in_lobby and not _game_ended and not _choosing_upgrade
 	if _crosshair_root:
-		_crosshair_root.visible = (captured or touch_ui_enabled) and not _game_ended and not _choosing_upgrade
+		_crosshair_root.visible = (captured or touch_ui_enabled) and active_play
 	if _mouse_prompt:
-		_mouse_prompt.visible = (not captured) and (not touch_ui_enabled) and (not _game_ended) and (not _choosing_upgrade)
+		_mouse_prompt.visible = (not captured) and (not touch_ui_enabled) and active_play
 
 
 func _update_top_hud() -> void:
+	if is_pvp_mode and net:
+		var my_wins: int = int(net.players.get(net.my_id, {}).get("wins", 0))
+		var alive_cnt: int = 0
+		for pid in net.players.keys():
+			if bool(net.players[pid].get("alive", false)):
+				alive_cnt += 1
+		if _round_label:
+			_round_label.text = "PVP R%d (3선승)" % maxi(net.current_pvp_round, 1)
+		if _enemies_label:
+			_enemies_label.text = "생존자 %d / %d" % [alive_cnt, net.players.size()]
+		if _score_label:
+			_score_label.text = "내 승리 %d / %d" % [my_wins, net.WINS_TO_CHAMPION]
+		return
+
 	if _round_label:
 		if endless_mode or current_round > TOTAL_CAMPAIGN_ROUNDS:
 			_round_label.text = "ROUND %d  (무한)" % maxi(current_round, 1)
@@ -736,6 +839,10 @@ func _clear_all_dynamic_nodes() -> void:
 	if is_instance_valid(enemies_container):
 		for c in enemies_container.get_children():
 			c.queue_free()
+	if is_instance_valid(remotes_container):
+		for c in remotes_container.get_children():
+			c.queue_free()
+	_remote_avatars.clear()
 	if is_instance_valid(pickups_container):
 		for c in pickups_container.get_children():
 			c.queue_free()
@@ -1133,12 +1240,453 @@ func _build_hud() -> void:
 
 	var restart_btn := Button.new()
 	restart_btn.text = "다시 시작 (R)"
-	restart_btn.custom_minimum_size = Vector2(150, 46)
-	restart_btn.pressed.connect(_start_new_game)
+	restart_btn.custom_minimum_size = Vector2(140, 46)
+	restart_btn.pressed.connect(func():
+		if is_pvp_mode:
+			if net and net.is_host:
+				net.host_start_match()
+		else:
+			_start_new_game()
+	)
 	btn_row.add_child(restart_btn)
 
 	_continue_btn = Button.new()
 	_continue_btn.text = "무한 라운드 계속"
-	_continue_btn.custom_minimum_size = Vector2(160, 46)
+	_continue_btn.custom_minimum_size = Vector2(150, 46)
 	_continue_btn.pressed.connect(_continue_endless)
 	btn_row.add_child(_continue_btn)
+
+	_lobby_btn = Button.new()
+	_lobby_btn.text = "로비로"
+	_lobby_btn.custom_minimum_size = Vector2(110, 46)
+	_lobby_btn.pressed.connect(_enter_lobby)
+	btn_row.add_child(_lobby_btn)
+
+
+# ==============================================================================
+# LOBBY UI & PVP MULTIPLAYER LOOP
+# ==============================================================================
+
+func _build_lobby_ui() -> void:
+	_lobby_overlay = ColorRect.new()
+	_lobby_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_lobby_overlay.color = Color(0.04, 0.09, 0.17, 0.72)
+	_lobby_overlay.visible = false
+	_hud.add_child(_lobby_overlay)
+
+	var modal := PanelContainer.new()
+	modal.set_anchors_preset(Control.PRESET_CENTER)
+	modal.offset_left = -260
+	modal.offset_right = 260
+	modal.offset_top = -230
+	modal.offset_bottom = 230
+	modal.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.12, 0.22, 0.94), 18, 28, 24))
+	_lobby_overlay.add_child(modal)
+
+	var root_v := VBoxContainer.new()
+	root_v.alignment = BoxContainer.ALIGNMENT_CENTER
+	root_v.add_theme_constant_override("separation", 14)
+	modal.add_child(root_v)
+
+	var title := Label.new()
+	title.text = "SNOW PARK 눈싸움"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", Color(0.72, 0.94, 1.0, 1.0))
+	root_v.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "1인칭 눈싸움 솔로 & 실시간 멀티플레이 대전"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 14)
+	sub.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0, 0.85))
+	root_v.add_child(sub)
+
+	# Main Lobby Menu Box
+	_lobby_menu_box = VBoxContainer.new()
+	_lobby_menu_box.add_theme_constant_override("separation", 12)
+	root_v.add_child(_lobby_menu_box)
+
+	var nick_row := HBoxContainer.new()
+	nick_row.add_theme_constant_override("separation", 10)
+	_lobby_menu_box.add_child(nick_row)
+
+	var nick_lbl := Label.new()
+	nick_lbl.text = "닉네임"
+	nick_lbl.custom_minimum_size = Vector2(68, 0)
+	nick_lbl.add_theme_font_size_override("font_size", 16)
+	nick_row.add_child(nick_lbl)
+
+	_nick_input = LineEdit.new()
+	_nick_input.text = "눈사람%d" % (randi() % 900 + 100)
+	_nick_input.placeholder_text = "닉네임을 입력하세요"
+	_nick_input.max_length = 12
+	_nick_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_nick_input.custom_minimum_size = Vector2(0, 42)
+	nick_row.add_child(_nick_input)
+
+	var solo_btn := Button.new()
+	solo_btn.text = "혼자 하기 (AI 산타 5라운드)"
+	solo_btn.custom_minimum_size = Vector2(0, 50)
+	solo_btn.add_theme_font_size_override("font_size", 17)
+	solo_btn.pressed.connect(_start_new_game)
+	_lobby_menu_box.add_child(solo_btn)
+
+	var host_btn := Button.new()
+	host_btn.text = "멀티 대전 - 방 만들기 (PvP)"
+	host_btn.custom_minimum_size = Vector2(0, 50)
+	host_btn.add_theme_font_size_override("font_size", 17)
+	host_btn.pressed.connect(func():
+		_host_pw_box.visible = not _host_pw_box.visible
+		if _host_pw_box.visible:
+			_host_pw_input.text = ""
+			_host_pw_input.grab_focus()
+			_lobby_status_label.text = "방 만들기 비밀번호를 입력하세요."
+		else:
+			_lobby_status_label.text = ""
+	)
+	_lobby_menu_box.add_child(host_btn)
+
+	_host_pw_box = HBoxContainer.new()
+	_host_pw_box.add_theme_constant_override("separation", 10)
+	_host_pw_box.visible = false
+	_lobby_menu_box.add_child(_host_pw_box)
+
+	_host_pw_input = LineEdit.new()
+	_host_pw_input.placeholder_text = "방장 비밀번호 입력"
+	_host_pw_input.secret = true
+	_host_pw_input.max_length = 24
+	_host_pw_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_host_pw_input.custom_minimum_size = Vector2(0, 44)
+	_host_pw_input.text_submitted.connect(func(_t: String): _on_host_pvp_pressed())
+	_host_pw_box.add_child(_host_pw_input)
+
+	var host_confirm_btn := Button.new()
+	host_confirm_btn.text = "확인"
+	host_confirm_btn.custom_minimum_size = Vector2(100, 44)
+	host_confirm_btn.add_theme_font_size_override("font_size", 16)
+	host_confirm_btn.pressed.connect(_on_host_pvp_pressed)
+	_host_pw_box.add_child(host_confirm_btn)
+
+	var join_row := HBoxContainer.new()
+	join_row.add_theme_constant_override("separation", 10)
+	_lobby_menu_box.add_child(join_row)
+
+	_code_input = LineEdit.new()
+	_code_input.placeholder_text = "방 코드 4자리 (예: 4829)"
+	_code_input.max_length = 6
+	_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_code_input.custom_minimum_size = Vector2(0, 48)
+	join_row.add_child(_code_input)
+
+	var join_btn := Button.new()
+	join_btn.text = "방 입장"
+	join_btn.custom_minimum_size = Vector2(120, 48)
+	join_btn.add_theme_font_size_override("font_size", 16)
+	join_btn.pressed.connect(_on_join_pvp_pressed)
+	join_row.add_child(join_btn)
+
+	_lobby_status_label = Label.new()
+	_lobby_status_label.text = ""
+	_lobby_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_status_label.add_theme_font_size_override("font_size", 14)
+	_lobby_status_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4, 1.0))
+	_lobby_menu_box.add_child(_lobby_status_label)
+
+	# Room Waiting Box
+	_lobby_room_box = VBoxContainer.new()
+	_lobby_room_box.add_theme_constant_override("separation", 12)
+	_lobby_room_box.visible = false
+	root_v.add_child(_lobby_room_box)
+
+	_room_code_label = Label.new()
+	_room_code_label.text = "방 코드: ----"
+	_room_code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_room_code_label.add_theme_font_size_override("font_size", 28)
+	_room_code_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.35, 1.0))
+	_lobby_room_box.add_child(_room_code_label)
+
+	_room_status_label = Label.new()
+	_room_status_label.text = "연결 중..."
+	_room_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_room_status_label.add_theme_font_size_override("font_size", 14)
+	_room_status_label.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0, 0.95))
+	_lobby_room_box.add_child(_room_status_label)
+
+	var plist_panel := PanelContainer.new()
+	plist_panel.custom_minimum_size = Vector2(0, 140)
+	plist_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.04, 0.08, 0.15, 0.78), 10, 14, 10))
+	_lobby_room_box.add_child(plist_panel)
+
+	_room_players_label = Label.new()
+	_room_players_label.text = "참가자 목록을 불러오는 중..."
+	_room_players_label.add_theme_font_size_override("font_size", 15)
+	_room_players_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0, 0.95))
+	plist_panel.add_child(_room_players_label)
+
+	var rbtn_row := HBoxContainer.new()
+	rbtn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	rbtn_row.add_theme_constant_override("separation", 12)
+	_lobby_room_box.add_child(rbtn_row)
+
+	var leave_btn := Button.new()
+	leave_btn.text = "나가기"
+	leave_btn.custom_minimum_size = Vector2(130, 48)
+	leave_btn.pressed.connect(_on_leave_room_pressed)
+	rbtn_row.add_child(leave_btn)
+
+	_host_start_btn = Button.new()
+	_host_start_btn.text = "대전 시작! (2명 이상)"
+	_host_start_btn.custom_minimum_size = Vector2(210, 48)
+	_host_start_btn.disabled = true
+	_host_start_btn.pressed.connect(func():
+		if net and net.is_host:
+			net.host_start_match()
+	)
+	rbtn_row.add_child(_host_start_btn)
+
+
+func _enter_lobby() -> void:
+	_in_lobby = true
+	is_pvp_mode = false
+	_game_ended = false
+	_choosing_upgrade = false
+	_round_transitioning = false
+	if net:
+		net.disconnect_room()
+	_clear_all_dynamic_nodes()
+	_apply_round_atmosphere(1)
+	if _overlay_panel:
+		_overlay_panel.visible = false
+	if _upgrade_overlay:
+		_upgrade_overlay.visible = false
+	if _lobby_overlay:
+		_lobby_overlay.visible = true
+	if _lobby_menu_box:
+		_lobby_menu_box.visible = true
+	if _lobby_room_box:
+		_lobby_room_box.visible = false
+	if _lobby_status_label:
+		_lobby_status_label.text = ""
+	if _host_pw_box:
+		_host_pw_box.visible = false
+	if _host_pw_input:
+		_host_pw_input.text = ""
+	if player:
+		player.combat_enabled = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_apply_touch_mode(touch_ui_enabled)
+
+
+func _on_host_pvp_pressed() -> void:
+	if _host_pw_input == null or _host_pw_input.text.strip_edges() != HOST_CREATE_PASSWORD:
+		_lobby_status_label.text = "방 만들기 비밀번호가 올바르지 않습니다!"
+		return
+	_host_pw_box.visible = false
+	_host_pw_input.text = ""
+	var code: String = net.host_room(_nick_input.text)
+	_lobby_menu_box.visible = false
+	_lobby_room_box.visible = true
+	_room_code_label.text = "방 코드: %s" % code
+	_host_start_btn.visible = true
+	_host_start_btn.disabled = true
+
+
+func _on_join_pvp_pressed() -> void:
+	var code: String = _code_input.text.strip_edges()
+	if code.length() < 4:
+		_lobby_status_label.text = "4자리 방 코드를 입력해 주세요!"
+		return
+	_lobby_menu_box.visible = false
+	_lobby_room_box.visible = true
+	_room_code_label.text = "방 코드: %s" % code
+	_room_players_label.text = "방에 접속 중..."
+	_host_start_btn.visible = false
+	net.join_room(code, _nick_input.text)
+
+
+func _on_leave_room_pressed() -> void:
+	if net:
+		net.disconnect_room()
+	_lobby_room_box.visible = false
+	_lobby_menu_box.visible = true
+	_lobby_status_label.text = ""
+
+
+func _on_net_status_changed(text: String, is_error: bool) -> void:
+	if _room_status_label:
+		_room_status_label.text = text
+		_room_status_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45) if is_error else Color(0.75, 0.92, 1.0))
+	if _lobby_status_label and _lobby_menu_box and _lobby_menu_box.visible:
+		_lobby_status_label.text = text
+
+
+func _on_net_room_ready(code: String, is_host_flag: bool) -> void:
+	if _room_code_label:
+		_room_code_label.text = "방 코드: %s" % code
+	if _host_start_btn:
+		_host_start_btn.visible = is_host_flag
+
+
+func _on_net_roster_updated(p_dict: Dictionary) -> void:
+	if _room_players_label:
+		var lines: PackedStringArray = []
+		var idx: int = 1
+		for pid in p_dict.keys():
+			var info: Dictionary = p_dict[pid]
+			var tag: String = " (나)" if pid == net.my_id else ""
+			lines.append("%d. %s%s" % [idx, str(info.get("name", "플레이어")), tag])
+			idx += 1
+		_room_players_label.text = "\n".join(lines) if not lines.is_empty() else "대기 중인 플레이어가 없습니다."
+	if _host_start_btn and net and net.is_host:
+		var enough: bool = p_dict.size() >= 2
+		_host_start_btn.disabled = not enough
+		_host_start_btn.text = "대전 시작! (%d명)" % p_dict.size() if enough else "대전 시작! (2명 이상)"
+	if is_pvp_mode:
+		_update_top_hud()
+
+
+func _on_pvp_match_started(round_num: int, spawn_map: Dictionary) -> void:
+	is_pvp_mode = true
+	_in_lobby = false
+	_game_ended = false
+	_choosing_upgrade = false
+	shots_fired = 0
+	shots_hit = 0
+	total_kills = 0
+	total_headshots = 0
+	if _lobby_overlay:
+		_lobby_overlay.visible = false
+	if _overlay_panel:
+		_overlay_panel.visible = false
+	_begin_pvp_round(round_num, spawn_map)
+
+
+func _on_pvp_round_started(round_num: int, spawn_map: Dictionary) -> void:
+	if not is_pvp_mode:
+		return
+	net.current_pvp_round = round_num
+	_begin_pvp_round(round_num, spawn_map)
+
+
+func _begin_pvp_round(round_num: int, spawn_map: Dictionary) -> void:
+	_clear_all_dynamic_nodes()
+	_apply_round_atmosphere(round_num)
+
+	# Spawn RemotePlayer avatars for all other peers
+	for pid in net.players.keys():
+		if pid == net.my_id:
+			continue
+		var info: Dictionary = net.players[pid]
+		var slot: int = int(spawn_map.get(pid, info.get("slot", 0)))
+		var sp: Vector3 = PVP_SPAWN_POINTS[slot % PVP_SPAWN_POINTS.size()]
+		var avatar: CharacterBody3D = REMOTE_PLAYER_SCRIPT.new() as CharacterBody3D
+		remotes_container.add_child(avatar)
+		avatar.setup(pid, str(info.get("name", "상대")), slot, sp)
+		_remote_avatars[pid] = avatar
+
+	# Spawn local player at assigned slot facing center
+	if player:
+		player.reset_for_new_game()
+		var my_slot: int = int(spawn_map.get(net.my_id, 0))
+		var my_sp: Vector3 = PVP_SPAWN_POINTS[my_slot % PVP_SPAWN_POINTS.size()]
+		player.respawn_at(my_sp, Vector3(0.0, 0.85, 0.0))
+
+	_apply_touch_mode(touch_ui_enabled)
+	_update_top_hud()
+	_show_banner("PVP ROUND %d" % round_num, "상대를 눈덩이로 모두 쓰러뜨리세요! (3선승)", 2.2)
+	SnowSfx.play_2d(self, "round_start", -5.0)
+
+
+func _on_pvp_snowball_fired(origin: Vector3, vel: Vector3, dmg: float, radius: float, freeze_dur: float, splash_r: float) -> void:
+	if is_pvp_mode and net and net.is_connected_to_room:
+		net.send_throw(origin, vel, dmg, radius, freeze_dur, splash_r)
+
+
+func _on_pvp_hit_landed(victim_id: String, dmg: float, headshot: bool, freeze_dur: float, knock_dir: Vector3) -> void:
+	if is_pvp_mode and net and net.is_connected_to_room:
+		net.send_hit(victim_id, dmg, headshot, freeze_dur, knock_dir)
+
+
+func _on_remote_state_received(pid: String, pos: Vector3, yaw: float, crouch: bool, net_hp: float) -> void:
+	if not is_pvp_mode or not _remote_avatars.has(pid):
+		return
+	var avatar: CharacterBody3D = _remote_avatars[pid]
+	if is_instance_valid(avatar):
+		avatar.apply_network_state(pos, yaw, crouch, net_hp)
+
+
+func _on_remote_throw_received(pid: String, origin: Vector3, vel: Vector3, dmg: float, radius: float, freeze_dur: float, splash_r: float) -> void:
+	if not is_pvp_mode:
+		return
+	if _remote_avatars.has(pid) and is_instance_valid(_remote_avatars[pid]):
+		_remote_avatars[pid].trigger_throw_anim()
+	var shooter_node: Node = _remote_avatars.get(pid, null)
+	var ball: Node3D = SNOWBALL_SCRIPT.new()
+	ball.name = "EnemySnowball"
+	get_tree().current_scene.add_child(ball)
+	ball.setup(origin, vel, dmg, false, shooter_node, radius, freeze_dur, splash_r, true)
+
+
+func _on_remote_hit_received(victim_id: String, attacker_id: String, dmg: float, headshot: bool, freeze_dur: float, knock_dir: Vector3) -> void:
+	if not is_pvp_mode or not net:
+		return
+	if victim_id == net.my_id and player:
+		player.take_damage(dmg, knock_dir, attacker_id, freeze_dur)
+		SnowSfx.play_2d(self, "player_hit", -4.0, randf_range(0.92, 1.05))
+		if headshot:
+			_show_banner("헤드샷 피격!", "-%d HP" % int(roundf(dmg)), 0.9)
+	elif _remote_avatars.has(victim_id) and is_instance_valid(_remote_avatars[victim_id]):
+		_remote_avatars[victim_id].show_hit_feedback(headshot)
+
+
+func _on_player_eliminated_received(victim_id: String, attacker_id: String) -> void:
+	if not is_pvp_mode:
+		return
+	if _remote_avatars.has(victim_id) and is_instance_valid(_remote_avatars[victim_id]):
+		_remote_avatars[victim_id].set_eliminated(true)
+	if net and attacker_id == net.my_id:
+		total_kills += 1
+		SnowSfx.play_2d(self, "enemy_ko", -4.5)
+	_update_top_hud()
+
+
+func _on_pvp_round_ended(winner_id: String, winner_name: String, round_num: int, match_over: bool) -> void:
+	if not is_pvp_mode:
+		return
+	if player:
+		player.combat_enabled = false
+	_update_top_hud()
+
+	if match_over:
+		_game_ended = true
+		if _touch_controls:
+			_touch_controls.reset_inputs()
+			_touch_controls.visible = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_on_mouse_capture_changed(false)
+		var i_won: bool = (net != null and winner_id == net.my_id)
+		SnowSfx.play_2d(self, "round_clear" if i_won else "game_over", -4.0)
+		_show_pvp_result_overlay(winner_name, i_won)
+		return
+
+	_show_banner("ROUND %d 승리: %s!" % [round_num, winner_name], "잠시 후 다음 라운드가 시작됩니다...", 2.4)
+	SnowSfx.play_2d(self, "round_clear", -5.0)
+	if net and net.is_host:
+		await get_tree().create_timer(2.8).timeout
+		if is_pvp_mode and not _in_lobby and not _game_ended and is_inside_tree():
+			net.host_start_next_round(round_num + 1)
+
+
+func _show_pvp_result_overlay(champion_name: String, i_won: bool) -> void:
+	_overlay_title.text = "최종 우승: %s!" % champion_name
+	_overlay_title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.35, 1.0) if i_won else Color(0.75, 0.92, 1.0, 1.0))
+
+	var board: PackedStringArray = []
+	if net:
+		for pid in net.players.keys():
+			var info: Dictionary = net.players[pid]
+			board.append("%s : %d승 (처치 %d)" % [str(info.get("name", "?")), int(info.get("wins", 0)), int(info.get("kills", 0))])
+	_overlay_stats.text = "\n".join(board)
+	_continue_btn.visible = false
+	_overlay_panel.visible = true

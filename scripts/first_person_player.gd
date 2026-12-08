@@ -2,8 +2,11 @@ extends CharacterBody3D
 
 signal hp_changed(current_hp: float, max_hp: float)
 signal player_died()
+signal player_died_from(attacker_id: String)
 signal snowball_thrown()
 signal hit_confirmed(killed: bool, headshot: bool)
+signal pvp_snowball_fired(origin: Vector3, vel: Vector3, dmg: float, radius: float, freeze_dur: float, splash_r: float)
+signal pvp_hit_landed(victim_id: String, dmg: float, headshot: bool, freeze_dur: float, knock_dir: Vector3)
 signal charge_changed(ratio: float)
 signal damage_taken(amount: float)
 signal mouse_capture_changed(captured: bool)
@@ -69,6 +72,8 @@ var special_cd_mult: float = 1.0
 # Temporary Gift Buffs
 var rapid_buff_timer: float = 0.0
 var frost_buff_timer: float = 0.0
+var freeze_slow_timer: float = 0.0
+var last_attacker_id: String = ""
 
 var _pitch: float = 0.0
 var _bob_time: float = 0.0
@@ -161,16 +166,11 @@ func trigger_special() -> void:
 	var bomb: Node3D = SNOWBALL_SCRIPT.new()
 	bomb.name = "PlayerSnowball"
 	get_tree().current_scene.add_child(bomb)
-	bomb.setup(
-		origin,
-		aim_dir * 34.0,
-		34.0 * damage_mult,
-		true,
-		self,
-		0.24,
-		3.4 + float(frost_level) * 0.8,
-		4.4 + float(splash_level) * 0.9
-	)
+	var s_dmg: float = 34.0 * damage_mult
+	var s_fz: float = 3.4 + float(frost_level) * 0.8
+	var s_sp: float = 4.4 + float(splash_level) * 0.9
+	bomb.setup(origin, aim_dir * 34.0, s_dmg, true, self, 0.24, s_fz, s_sp)
+	pvp_snowball_fired.emit(origin, aim_dir * 34.0, s_dmg, 0.24, s_fz, s_sp)
 	SnowSfx.play_2d(self, "special", -4.5, 1.0)
 	snowball_thrown.emit()
 
@@ -251,6 +251,8 @@ func _physics_process(delta: float) -> void:
 		rapid_buff_timer = maxf(0.0, rapid_buff_timer - delta)
 	if frost_buff_timer > 0.0:
 		frost_buff_timer = maxf(0.0, frost_buff_timer - delta)
+	if freeze_slow_timer > 0.0:
+		freeze_slow_timer = maxf(0.0, freeze_slow_timer - delta)
 	if had_buff:
 		_emit_buff_text()
 
@@ -307,11 +309,12 @@ func _physics_process(delta: float) -> void:
 		wish_dir = wish_dir.normalized()
 
 	var is_sprinting: bool = (Input.is_action_pressed("sprint") or touch_sprint) and not _is_crouching and not _is_charging and input_dir.y < -0.15
-	var target_speed: float = walk_speed * speed_mult
+	var freeze_factor: float = 0.52 if freeze_slow_timer > 0.0 else 1.0
+	var target_speed: float = walk_speed * speed_mult * freeze_factor
 	if _is_crouching:
-		target_speed = crouch_speed * speed_mult
+		target_speed = crouch_speed * speed_mult * freeze_factor
 	elif is_sprinting:
-		target_speed = sprint_speed * speed_mult
+		target_speed = sprint_speed * speed_mult * freeze_factor
 
 	var target_vel: Vector3 = wish_dir * target_speed
 	var accel: float
@@ -371,8 +374,13 @@ func _find_best_aim_assist_target(max_angle_rad: float) -> Node3D:
 	var cam_fwd: Vector3 = -camera.global_basis.z
 	var best: Node3D = null
 	var best_ang: float = max_angle_rad
-	for node in get_tree().get_nodes_in_group("enemies"):
+	var candidates: Array[Node] = []
+	candidates.append_array(get_tree().get_nodes_in_group("enemies"))
+	candidates.append_array(get_tree().get_nodes_in_group("remote_players"))
+	for node in candidates:
 		if not is_instance_valid(node) or not (node is Node3D):
+			continue
+		if node.is_in_group("remote_players") and not node.get("is_alive"):
 			continue
 		var n3 := node as Node3D
 		var target_pos: Vector3 = n3.global_position + Vector3(0.0, 1.1 * n3.scale.y, 0.0)
@@ -495,7 +503,9 @@ func _release_snowball() -> void:
 		var ball: Node3D = SNOWBALL_SCRIPT.new()
 		ball.name = "PlayerSnowball"
 		get_tree().current_scene.add_child(ball)
-		ball.setup(spawn_pos, shot_dir * speed, dmg, true, self, ball_radius, freeze_dur, splash_r)
+		var shot_vel: Vector3 = shot_dir * speed
+		ball.setup(spawn_pos, shot_vel, dmg, true, self, ball_radius, freeze_dur, splash_r)
+		pvp_snowball_fired.emit(spawn_pos, shot_vel, dmg, ball_radius, freeze_dur, splash_r)
 
 	SnowSfx.play_2d(self, "throw", -7.5, lerpf(1.06, 0.88, ratio))
 	snowball_thrown.emit()
@@ -511,14 +521,41 @@ func on_hit_confirmed(killed: bool, headshot: bool = false) -> void:
 	hit_confirmed.emit(killed, headshot)
 
 
+func on_pvp_hit_confirmed(victim_id: String, dmg: float, headshot: bool, freeze_dur: float, knock_dir: Vector3) -> void:
+	hit_confirmed.emit(false, headshot)
+	pvp_hit_landed.emit(victim_id, dmg, headshot, freeze_dur, knock_dir)
+
+
+func respawn_at(pos: Vector3, look_target: Vector3 = Vector3.ZERO) -> void:
+	global_position = pos
+	velocity = Vector3.ZERO
+	var flat_to := Vector3(look_target.x - pos.x, 0.0, look_target.z - pos.z)
+	if flat_to.length_squared() > 0.01:
+		rotation.y = atan2(-flat_to.x, -flat_to.z)
+	else:
+		rotation.y = 0.0
+	_pitch = 0.0
+	head.rotation = Vector3.ZERO
+	hp = max_hp
+	freeze_slow_timer = 0.0
+	last_attacker_id = ""
+	combat_enabled = true
+	_cancel_charge()
+	hp_changed.emit(hp, max_hp)
+
+
 func get_aim_target_position() -> Vector3:
 	var h: float = 0.65 if _is_crouching else 1.25
 	return global_position + Vector3(0.0, h, 0.0)
 
 
-func take_damage(amount: float, knock_dir: Vector3) -> void:
+func take_damage(amount: float, knock_dir: Vector3, attacker_id: String = "", freeze_dur: float = 0.0) -> void:
 	if not combat_enabled or hp <= 0.0:
 		return
+	if not attacker_id.is_empty():
+		last_attacker_id = attacker_id
+	if freeze_dur > 0.0:
+		freeze_slow_timer = maxf(freeze_slow_timer, minf(freeze_dur, 2.2))
 	hp = maxf(0.0, hp - amount)
 	_damage_punch = 1.0 if randf() < 0.5 else -1.0
 	velocity.x += knock_dir.x * 2.4
@@ -532,6 +569,7 @@ func take_damage(amount: float, knock_dir: Vector3) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		mouse_capture_changed.emit(false)
 		player_died.emit()
+		player_died_from.emit(last_attacker_id)
 
 
 func heal_amount(amount: float) -> void:
