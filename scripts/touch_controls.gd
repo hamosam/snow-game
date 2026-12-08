@@ -21,6 +21,7 @@ var _look_finger: int = -1
 var _throw_finger: int = -1
 var _throw_held: bool = false
 var _pointer_last_pos: Dictionary = {}  # finger_idx -> Vector2
+var _seen_real_touch: bool = false
 
 var _btn_throw_center: Vector2 = Vector2.ZERO
 var _btn_throw_radius: float = 64.0
@@ -92,13 +93,17 @@ func _input(event: InputEvent) -> void:
 	_update_layout()
 
 	if event is InputEventScreenTouch:
+		_seen_real_touch = true
 		var st := event as InputEventScreenTouch
 		_handle_pointer_press(st.index, st.position, st.pressed)
 	elif event is InputEventScreenDrag:
+		_seen_real_touch = true
 		var sd := event as InputEventScreenDrag
 		_handle_pointer_drag(sd.index, sd.position)
 	elif event is InputEventMouseButton:
-		# Desktop mouse preview only — ignore touch-emulated mouse events (DEVICE_ID_EMULATION = -1)
+		# Desktop mouse preview only — block touch-emulated & mobile-browser synthetic mouse events
+		if _seen_real_touch or OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
+			return
 		var mb := event as InputEventMouseButton
 		if mb.device == InputEvent.DEVICE_ID_EMULATION:
 			return
@@ -106,6 +111,8 @@ func _input(event: InputEvent) -> void:
 			if _is_over_touch_zone_or_active(mb.position, mb.pressed):
 				_handle_pointer_press(99, mb.position, mb.pressed)
 	elif event is InputEventMouseMotion:
+		if _seen_real_touch or OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
+			return
 		var mm := event as InputEventMouseMotion
 		if mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
@@ -179,7 +186,10 @@ func _handle_pointer_press(idx: int, pos: Vector2, pressed: bool) -> void:
 
 
 func _handle_pointer_drag(idx: int, pos: Vector2) -> void:
-	var prev_pos: Vector2 = _pointer_last_pos.get(idx, pos)
+	if not _pointer_last_pos.has(idx):
+		_pointer_last_pos[idx] = pos
+		return
+	var prev_pos: Vector2 = _pointer_last_pos[idx]
 	var rel: Vector2 = pos - prev_pos
 	_pointer_last_pos[idx] = pos
 
@@ -195,10 +205,10 @@ func _handle_pointer_drag(idx: int, pos: Vector2) -> void:
 		queue_redraw()
 	elif idx == _look_finger or (idx == _throw_finger and _look_finger == -1):
 		# Guard against single-frame coordinate spikes on mobile browsers
-		if rel.length_squared() > 65.0 * 65.0:
+		if rel.length_squared() > 55.0 * 55.0:
 			return
 		# Aim while dragging right half OR while holding Throw button!
-		look_dragged.emit(rel)
+		look_dragged.emit(rel.limit_length(40.0))
 
 
 func _draw() -> void:
