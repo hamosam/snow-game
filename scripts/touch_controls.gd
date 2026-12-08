@@ -80,17 +80,22 @@ func reset_inputs() -> void:
 	queue_redraw()
 
 
+var _last_cd_tenths: int = -1
+
+
 func set_special_cooldown(remaining: float, total: float) -> void:
 	special_cooldown_sec = maxf(0.0, remaining)
 	special_cooldown_ratio = clampf(remaining / maxf(total, 0.01), 0.0, 1.0)
-	if visible:
-		queue_redraw()
+	var tenths: int = int(ceilf(special_cooldown_sec * 10.0))
+	if tenths != _last_cd_tenths:
+		_last_cd_tenths = tenths
+		if visible:
+			queue_redraw()
 
 
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	_update_layout()
 
 	if event is InputEventScreenTouch:
 		_seen_real_touch = true
@@ -133,13 +138,17 @@ func _is_over_touch_zone_or_active(pos: Vector2, pressed: bool) -> bool:
 func _handle_pointer_press(idx: int, pos: Vector2, pressed: bool) -> void:
 	var s: Vector2 = get_viewport_rect().size
 	if pressed:
+		# Ignore top bar area where HUD / touch-toggle button live
+		if pos.y < 72.0:
+			return
 		_pointer_last_pos[idx] = pos
 		# Action buttons first
 		if pos.distance_to(_btn_throw_center) <= _btn_throw_radius * 1.18:
-			_throw_finger = idx
-			_throw_held = true
-			throw_state_changed.emit(true)
-			queue_redraw()
+			if _throw_finger == -1:
+				_throw_finger = idx
+				_throw_held = true
+				throw_state_changed.emit(true)
+				queue_redraw()
 			return
 		if pos.distance_to(_btn_special_center) <= _btn_special_radius * 1.2:
 			special_pressed.emit()

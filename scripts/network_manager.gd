@@ -13,6 +13,7 @@ signal remote_hit_received(victim_id: String, attacker_id: String, dmg: float, h
 signal player_eliminated_received(victim_id: String, attacker_id: String)
 signal player_respawned_received(peer_id: String, spawn_pos: Vector3)
 signal round_timer_updated(seconds_left: float)
+signal connection_lost(reason: String)
 
 const ROUND_DURATION_SEC: float = 60.0
 const KILLS_TO_WIN_ROUND: int = 7
@@ -44,6 +45,7 @@ var _heartbeat_timer: float = 0.0
 var _host_id: String = ""
 var _next_slot: int = 0
 var round_time_left: float = ROUND_DURATION_SEC
+var _last_emitted_timer_sec: int = -1
 var _round_ending: bool = false
 
 
@@ -74,7 +76,10 @@ func _process(delta: float) -> void:
 
 	if is_connected_to_room and match_active and not _round_ending:
 		round_time_left = maxf(0.0, round_time_left - delta)
-		round_timer_updated.emit(round_time_left)
+		var cur_sec: int = int(ceilf(round_time_left))
+		if cur_sec != _last_emitted_timer_sec:
+			_last_emitted_timer_sec = cur_sec
+			round_timer_updated.emit(round_time_left)
 		if is_host and round_time_left <= 0.0:
 			_finish_pvp_round()
 
@@ -93,6 +98,7 @@ func host_room(player_name: String) -> String:
 		"name": my_name,
 		"wins": 0,
 		"kills": 0,
+		"round_kills": 0,
 		"alive": true,
 		"slot": _allocate_slot(),
 		"last_seen": _now_sec(),
@@ -165,8 +171,13 @@ func _on_mqtt_disconnected() -> void:
 	if mqtt.connecting and not is_connected_to_room:
 		_try_next_broker("예비 중계 채널로 재연결 중...")
 	elif is_connected_to_room:
+		var was_in_match: bool = match_active
 		is_connected_to_room = false
+		match_active = false
+		_round_ending = false
 		status_changed.emit("서버와 연결이 끊어졌습니다.", true)
+		if was_in_match:
+			connection_lost.emit("네트워크 연결이 끊어져 로비로 돌아갑니다.")
 
 
 func _topic(sub: String) -> String:
@@ -204,6 +215,8 @@ func _prune_stale_players() -> void:
 	if changed:
 		_broadcast_roster()
 		roster_updated.emit(players)
+		if match_active:
+			_check_round_winner()
 
 
 func _broadcast_roster() -> void:
@@ -326,6 +339,7 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 						"name": p_name,
 						"wins": 0,
 						"kills": 0,
+						"round_kills": 0,
 						"alive": not match_active,
 						"slot": _allocate_slot(),
 						"last_seen": _now_sec(),
@@ -380,6 +394,8 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 				var wname: String = str(d.get("wname", ""))
 				var r_num: int = int(d.get("round", 1))
 				var m_over: bool = bool(d.get("over", false))
+				if m_over:
+					match_active = false
 				var incoming_p: Variant = d.get("players", null)
 				if incoming_p is Dictionary:
 					players = (incoming_p as Dictionary).duplicate(true)
@@ -480,7 +496,11 @@ func _finish_pvp_round() -> void:
 	if not wid.is_empty() and players.has(wid):
 		players[wid]["wins"] = int(players[wid].get("wins", 0)) + 1
 
-	var match_over: bool = (not wid.is_empty()) and int(players[wid].get("wins", 0)) >= WINS_TO_CHAMPION
+	var match_over: bool = (players.size() <= 1) or ((not wid.is_empty()) and int(players[wid].get("wins", 0)) >= WINS_TO_CHAMPION)
+	if players.size() <= 1 and wid.is_empty() and players.size() == 1:
+		var solo_id: String = str(players.keys()[0])
+		wid = solo_id
+		wname = "%s (상대 퇴장)" % str(players[solo_id].get("name", "플레이어"))
 	var finished_round: int = current_pvp_round
 	if not match_over:
 		current_pvp_round += 1

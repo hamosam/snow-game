@@ -8,7 +8,6 @@ const REMOTE_PLAYER_SCRIPT := preload("res://scripts/remote_player.gd")
 const SNOWBALL_SCRIPT := preload("res://scripts/snowball.gd")
 const NETWORK_SCRIPT := preload("res://scripts/network_manager.gd")
 const LOBBY_BG_TEX := preload("res://assets/ui/lobby_bg.jpg")
-const GLASS_SHADER := preload("res://assets/ui/glass_blur.gdshader")
 
 const TOTAL_CAMPAIGN_ROUNDS: int = 5
 const HOST_CREATE_PASSWORD: String = "hamosamsnow"
@@ -70,6 +69,8 @@ var _in_lobby: bool = true
 var _remote_avatars: Dictionary = {}  # peer_id -> CharacterBody3D
 var _net_send_timer: float = 0.0
 var _pvp_respawn_timer: float = 0.0
+var _pvp_respawn_last_sec: int = -1
+var _banner_tween: Tween
 
 var current_round: int = 0
 var score: int = 0
@@ -116,6 +117,7 @@ var _upgrade_cards_box: HBoxContainer
 var _overlay_panel: ColorRect
 var _overlay_title: Label
 var _overlay_stats: Label
+var _restart_btn: Button
 var _continue_btn: Button
 var _lobby_btn: Button
 var _hint_panel: PanelContainer
@@ -175,6 +177,7 @@ func _ready() -> void:
 	net.player_eliminated_received.connect(_on_player_eliminated_received)
 	net.player_respawned_received.connect(_on_player_respawned_received)
 	net.round_timer_updated.connect(_on_pvp_round_timer_updated)
+	net.connection_lost.connect(_on_net_connection_lost)
 
 	touch_ui_enabled = OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios") or DisplayServer.is_touchscreen_available()
 	_build_hud()
@@ -244,17 +247,24 @@ func _process(delta: float) -> void:
 		if _damage_vignette:
 			_damage_vignette.color = Color(0.75, 0.14, 0.2, _damage_flash_alpha * 0.45)
 
-	# Send local player transform to PvP peers at 20 Hz
+	# Send local player transform to PvP peers at 20 Hz (only while alive)
 	if is_pvp_mode and not _in_lobby and net and net.is_connected_to_room and net.match_active and player:
-		_net_send_timer += delta
-		if _net_send_timer >= 0.05:
-			_net_send_timer = 0.0
-			net.send_my_state(player.global_position, player.rotation.y, player._is_crouching, player.hp)
+		if player.combat_enabled and player.hp > 0.0:
+			_net_send_timer += delta
+			if _net_send_timer >= 0.05:
+				_net_send_timer = 0.0
+				net.send_my_state(player.global_position, player.rotation.y, player._is_crouching, player.hp)
 
 		if _pvp_respawn_timer > 0.0:
 			_pvp_respawn_timer -= delta
+			var rem_sec: int = maxi(1, int(ceilf(_pvp_respawn_timer)))
+			if rem_sec != _pvp_respawn_last_sec:
+				_pvp_respawn_last_sec = rem_sec
+				if _banner_panel and _banner_panel.visible and _banner_sub_label:
+					_banner_sub_label.text = "%d초 후 다시 부활합니다..." % rem_sec
 			if _pvp_respawn_timer <= 0.0:
 				_pvp_respawn_timer = 0.0
+				_pvp_respawn_last_sec = -1
 				_do_pvp_respawn()
 
 
@@ -311,7 +321,7 @@ func _start_new_game() -> void:
 		player.reset_for_new_game()
 	if _touch_controls:
 		_touch_controls.reset_inputs()
-		_touch_controls.visible = touch_ui_enabled
+	_apply_touch_mode(touch_ui_enabled)
 
 	_update_combo_ui()
 	_update_top_hud()
@@ -702,6 +712,7 @@ func _on_player_died_from(attacker_id: String) -> void:
 	if _crosshair_root:
 		_crosshair_root.visible = false
 	_pvp_respawn_timer = 3.0
+	_pvp_respawn_last_sec = 3
 	_show_banner("쓰러졌습니다!", "3초 후 다시 부활합니다...", 2.6)
 	SnowSfx.play_2d(self, "game_over", -6.0)
 	if net:
@@ -826,15 +837,17 @@ func _update_top_hud() -> void:
 func _show_banner(title: String, subtitle: String, duration: float) -> void:
 	if _banner_panel == null:
 		return
+	if _banner_tween and _banner_tween.is_valid():
+		_banner_tween.kill()
 	_banner_label.text = title
 	_banner_sub_label.text = subtitle
 	_banner_panel.visible = true
 	_banner_panel.modulate.a = 0.0
-	var tween := create_tween()
-	tween.tween_property(_banner_panel, "modulate:a", 1.0, 0.22)
-	tween.tween_interval(duration)
-	tween.tween_property(_banner_panel, "modulate:a", 0.0, 0.35)
-	tween.tween_callback(func(): _banner_panel.visible = false)
+	_banner_tween = create_tween()
+	_banner_tween.tween_property(_banner_panel, "modulate:a", 1.0, 0.22)
+	_banner_tween.tween_interval(duration)
+	_banner_tween.tween_property(_banner_panel, "modulate:a", 0.0, 0.35)
+	_banner_tween.tween_callback(func(): _banner_panel.visible = false)
 
 
 func _show_result_overlay(victory: bool) -> void:
@@ -844,6 +857,8 @@ func _show_result_overlay(victory: bool) -> void:
 	_overlay_stats.text = "도달 라운드: ROUND %d\n최종 점수: %d점\n처치한 산타: %d명 (헤드샷 %d회)\n명중률: %d%% (%d / %d)" % [
 		current_round, score, total_kills, total_headshots, acc, shots_hit, shots_fired
 	]
+	if _restart_btn:
+		_restart_btn.visible = true
 	_continue_btn.visible = victory
 	_overlay_panel.visible = true
 
@@ -866,7 +881,7 @@ func _clear_all_dynamic_nodes() -> void:
 	var root := get_tree().current_scene
 	if root:
 		for child in root.get_children():
-			if child.name.begins_with("PlayerSnowball") or child.name.begins_with("EnemySnowball") or child.name.begins_with("SnowBurst"):
+			if child.name.begins_with("PlayerSnowball") or child.name.begins_with("EnemySnowball") or child.name.begins_with("SnowBurst") or child.name.begins_with("SnowTrailDot"):
 				child.queue_free()
 
 
@@ -1255,17 +1270,17 @@ func _build_hud() -> void:
 	btn_row.add_theme_constant_override("separation", 12)
 	mv.add_child(btn_row)
 
-	var restart_btn := Button.new()
-	restart_btn.text = "다시 시작 (R)"
-	restart_btn.custom_minimum_size = Vector2(140, 46)
-	restart_btn.pressed.connect(func():
+	_restart_btn = Button.new()
+	_restart_btn.text = "다시 시작 (R)"
+	_restart_btn.custom_minimum_size = Vector2(140, 46)
+	_restart_btn.pressed.connect(func():
 		if is_pvp_mode:
 			if net and net.is_host:
 				net.host_start_match()
 		else:
 			_start_new_game()
 	)
-	btn_row.add_child(restart_btn)
+	btn_row.add_child(_restart_btn)
 
 	_continue_btn = Button.new()
 	_continue_btn.text = "무한 라운드 계속"
@@ -1711,7 +1726,20 @@ func _on_net_roster_updated(p_dict: Dictionary) -> void:
 		_host_start_btn.disabled = not enough
 		_host_start_btn.text = "대전 시작! (%d명)" % p_dict.size() if enough else "대전 시작! (2명 이상)"
 	if is_pvp_mode:
+		for existing_pid in _remote_avatars.keys():
+			if not p_dict.has(existing_pid):
+				var stale_av: Node = _remote_avatars[existing_pid]
+				if is_instance_valid(stale_av):
+					stale_av.queue_free()
+				_remote_avatars.erase(existing_pid)
 		_update_top_hud()
+
+
+func _on_net_connection_lost(reason: String) -> void:
+	if is_pvp_mode and not _in_lobby:
+		_enter_lobby()
+		if _lobby_status_label:
+			_lobby_status_label.text = reason
 
 
 func _on_pvp_match_started(round_num: int, spawn_map: Dictionary) -> void:
@@ -1845,11 +1873,14 @@ func _on_remote_hit_received(victim_id: String, attacker_id: String, dmg: float,
 func _on_player_eliminated_received(victim_id: String, attacker_id: String) -> void:
 	if not is_pvp_mode:
 		return
+	var v_name: String = "상대"
 	if _remote_avatars.has(victim_id) and is_instance_valid(_remote_avatars[victim_id]):
-		_remote_avatars[victim_id].set_eliminated(true)
+		v_name = _remote_avatars[victim_id].player_name
+		_remote_avatars[victim_id].play_ko_then_hide()
 	if net and attacker_id == net.my_id:
 		total_kills += 1
 		SnowSfx.play_2d(self, "enemy_ko", -4.5)
+		_show_banner("처치 성공! (+1킬)", "%s 님을 쓰러뜨렸습니다!" % v_name, 1.5)
 	_update_top_hud()
 
 
@@ -1891,5 +1922,7 @@ func _show_pvp_result_overlay(champion_name: String, i_won: bool) -> void:
 			var info: Dictionary = net.players[pid]
 			board.append("%s : %d승 (처치 %d)" % [str(info.get("name", "?")), int(info.get("wins", 0)), int(info.get("kills", 0))])
 	_overlay_stats.text = "\n".join(board)
+	if _restart_btn:
+		_restart_btn.visible = (net != null and net.is_host)
 	_continue_btn.visible = false
 	_overlay_panel.visible = true

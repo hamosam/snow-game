@@ -26,6 +26,8 @@ static var _ice_puff_mat: StandardMaterial3D
 static var _player_ball_mat: StandardMaterial3D
 static var _ice_ball_mat: StandardMaterial3D
 static var _enemy_ball_mat: StandardMaterial3D
+static var _active_trail_dots: int = 0
+const MAX_TRAIL_DOTS: int = 24
 
 
 func setup(
@@ -244,10 +246,14 @@ func _on_impact(collider: Object, hit_pos: Vector3, hit_normal: Vector3) -> void
 
 
 func _spawn_trail_dot(pos: Vector3) -> void:
+	if _active_trail_dots >= MAX_TRAIL_DOTS:
+		return
 	var root := get_tree().current_scene
 	if root == null:
 		return
+	_active_trail_dots += 1
 	var dot := MeshInstance3D.new()
+	dot.name = "SnowTrailDot"
 	dot.mesh = _puff_mesh
 	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if not is_player_snowball:
@@ -259,6 +265,7 @@ func _spawn_trail_dot(pos: Vector3) -> void:
 	root.add_child(dot)
 	dot.global_position = pos
 	dot.scale = Vector3.ONE * (0.75 if not is_player_snowball else 0.55)
+	dot.tree_exiting.connect(func(): _active_trail_dots = maxi(0, _active_trail_dots - 1))
 	var tween := dot.create_tween()
 	tween.tween_property(dot, "scale", Vector3.ONE * 0.01, 0.22)
 	tween.tween_callback(dot.queue_free)

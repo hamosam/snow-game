@@ -295,11 +295,32 @@ func set_eliminated(dead: bool) -> void:
 		_col_shape.set_deferred("disabled", dead)
 
 
+func play_ko_then_hide() -> void:
+	if not is_alive:
+		return
+	is_alive = false
+	if _col_shape:
+		_col_shape.set_deferred("disabled", true)
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(_model_pivot, "rotation:y", _model_pivot.rotation.y + TAU * 1.5, 0.36).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_property(_model_pivot, "scale", Vector3.ONE * 0.02, 0.36).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	tween.tween_property(_model_pivot, "position:y", _model_pivot.position.y + 0.55, 0.36)
+	tween.chain().tween_callback(func():
+		if not is_alive:
+			visible = false
+	)
+
+
 func reset_for_round(spawn_pos: Vector3) -> void:
 	hp = max_hp
 	global_position = spawn_pos
 	target_pos = spawn_pos
+	target_vel = Vector3.ZERO
 	is_crouching = false
+	if _model_pivot:
+		_model_pivot.scale = Vector3.ONE
+		_model_pivot.rotation = Vector3.ZERO
+		_model_pivot.position = Vector3.ZERO
 	set_eliminated(false)
 	_apply_overlay(_tint_mat)
 	_update_hp_bar()

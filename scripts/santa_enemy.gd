@@ -48,6 +48,7 @@ var _home_spawn_pos: Vector3 = Vector3(0.0, 1.0, -10.0)
 var _hand_ball: MeshInstance3D
 var _hand_attachment: BoneAttachment3D
 var _hp_bar_root: Node3D
+var _hp_bar_bg: MeshInstance3D
 var _hp_bar_fill: MeshInstance3D
 var _hp_bar_mat: StandardMaterial3D
 var _mesh_nodes: Array[MeshInstance3D] = []
@@ -131,6 +132,7 @@ func configure(round_num: int, target_player: Node3D, p_variant: String = "norma
 	_throw_timer = randf_range(0.8, throw_cooldown)
 	_setup_variant_tint()
 	_refresh_overlay()
+	_resize_hp_bar_for_variant()
 	_update_hp_bar()
 
 
@@ -354,10 +356,10 @@ func _build_hp_bar() -> void:
 	_hp_bar_root.position = Vector3(0.0, 2.22, 0.0)
 	add_child(_hp_bar_root)
 
-	var bg := MeshInstance3D.new()
+	_hp_bar_bg = MeshInstance3D.new()
 	var bg_quad := QuadMesh.new()
 	bg_quad.size = Vector2(1.18 if not is_boss else 1.55, 0.16)
-	bg.mesh = bg_quad
+	_hp_bar_bg.mesh = bg_quad
 	var bg_mat := StandardMaterial3D.new()
 	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bg_mat.albedo_color = Color(0.06, 0.08, 0.12, 0.82)
@@ -365,8 +367,8 @@ func _build_hp_bar() -> void:
 	bg_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	bg_mat.render_priority = 0
-	bg.material_override = bg_mat
-	_hp_bar_root.add_child(bg)
+	_hp_bar_bg.material_override = bg_mat
+	_hp_bar_root.add_child(_hp_bar_bg)
 
 	_hp_bar_fill = MeshInstance3D.new()
 	var fill_quad := QuadMesh.new()
@@ -382,6 +384,13 @@ func _build_hp_bar() -> void:
 	_hp_bar_fill.material_override = _hp_bar_mat
 	_hp_bar_fill.position = Vector3.ZERO
 	_hp_bar_root.add_child(_hp_bar_fill)
+
+
+func _resize_hp_bar_for_variant() -> void:
+	if _hp_bar_bg and _hp_bar_bg.mesh is QuadMesh:
+		(_hp_bar_bg.mesh as QuadMesh).size = Vector2(1.55 if is_boss else 1.18, 0.16)
+	if _hp_bar_fill and _hp_bar_fill.mesh is QuadMesh:
+		(_hp_bar_fill.mesh as QuadMesh).size = Vector2(1.46 if is_boss else 1.10, 0.10)
 
 
 func _update_hp_bar() -> void:

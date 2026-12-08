@@ -2,21 +2,36 @@ class_name SnowSfx
 extends RefCounted
 
 const SAMPLE_RATE: int = 22050
+const MAX_CONCURRENT_SFX: int = 12
+const DEDUP_WINDOW_MSEC: int = 45
+
 static var _cache: Dictionary = {}
+static var _active_count: int = 0
+static var _last_played_msec: Dictionary = {}
 
 
 static func play_2d(parent: Node, sound_name: String, volume_db: float = -6.0, pitch: float = 1.0) -> void:
 	if not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
+	var now: int = Time.get_ticks_msec()
+	if _last_played_msec.has(sound_name) and (now - int(_last_played_msec[sound_name])) < DEDUP_WINDOW_MSEC:
+		return
+	if _active_count >= MAX_CONCURRENT_SFX:
+		return
 	var stream: AudioStreamWAV = _get_stream(sound_name)
 	if stream == null:
 		return
+	_last_played_msec[sound_name] = now
+	_active_count += 1
 	var player := AudioStreamPlayer.new()
 	player.stream = stream
 	player.volume_db = volume_db
 	player.pitch_scale = pitch
 	parent.get_tree().root.add_child(player)
-	player.finished.connect(player.queue_free)
+	player.finished.connect(func():
+		_active_count = maxi(0, _active_count - 1)
+		player.queue_free()
+	)
 	player.play()
 
 

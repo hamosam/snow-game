@@ -87,6 +87,8 @@ var _cooldown_timer: float = 0.0
 var _special_timer: float = 0.0
 var _damage_punch: float = 0.0
 var _throw_anim_timer: float = 0.0
+var _last_special_tenths: int = -1
+var _last_buff_text: String = ""
 
 var _viewmodel_root: Node3D
 var _viewmodel_ball: MeshInstance3D
@@ -243,7 +245,10 @@ func _physics_process(delta: float) -> void:
 	if _special_timer > 0.0:
 		var eff_cd: float = special_cooldown * special_cd_mult
 		_special_timer = maxf(0.0, _special_timer - delta)
-		special_cooldown_updated.emit(_special_timer, eff_cd)
+		var tenths: int = int(ceilf(_special_timer * 10.0))
+		if tenths != _last_special_tenths or _special_timer <= 0.0:
+			_last_special_tenths = tenths
+			special_cooldown_updated.emit(_special_timer, eff_cd)
 
 	# Buff timers
 	var had_buff: bool = (rapid_buff_timer > 0.0 or frost_buff_timer > 0.0)
@@ -391,22 +396,6 @@ func _find_best_aim_assist_target(max_angle_rad: float) -> Node3D:
 	return best
 
 
-func _apply_gentle_aim_assist(delta: float) -> void:
-	if not _is_charging:
-		return
-	var target: Node3D = _find_best_aim_assist_target(deg_to_rad(9.5))
-	if target == null:
-		return
-	var aim_pos: Vector3 = target.global_position + Vector3(0.0, 1.15 * target.scale.y, 0.0)
-	var to_t: Vector3 = aim_pos - camera.global_position
-	var desired_yaw: float = atan2(-to_t.x, -to_t.z)
-	rotation.y = lerp_angle(rotation.y, desired_yaw, clampf(3.8 * delta, 0.0, 1.0))
-	var flat_d: float = maxf(Vector2(to_t.x, to_t.z).length(), 0.1)
-	var desired_pitch: float = clampf(atan2(to_t.y, flat_d), deg_to_rad(-80.0), deg_to_rad(80.0))
-	_pitch = lerpf(_pitch, desired_pitch, clampf(3.2 * delta, 0.0, 1.0))
-	head.rotation.x = _pitch
-
-
 func _update_viewmodel(delta: float) -> void:
 	if _viewmodel_root == null or _viewmodel_ball == null:
 		return
@@ -518,7 +507,6 @@ func on_hit_confirmed(killed: bool, headshot: bool = false) -> void:
 
 
 func on_pvp_hit_confirmed(victim_id: String, dmg: float, headshot: bool, freeze_dur: float, knock_dir: Vector3) -> void:
-	hit_confirmed.emit(false, headshot)
 	pvp_hit_landed.emit(victim_id, dmg, headshot, freeze_dur, knock_dir)
 
 
@@ -595,7 +583,10 @@ func _emit_buff_text() -> void:
 		parts.append("연사 강화 %.0fs" % ceilf(rapid_buff_timer))
 	if frost_buff_timer > 0.0:
 		parts.append("빙결 버프 %.0fs" % ceilf(frost_buff_timer))
-	buff_status_changed.emit("  |  ".join(parts))
+	var txt: String = "  |  ".join(parts)
+	if txt != _last_buff_text:
+		_last_buff_text = txt
+		buff_status_changed.emit(txt)
 
 
 func apply_upgrade(upgrade_id: String) -> void:
@@ -636,7 +627,16 @@ func reset_for_new_game() -> void:
 	special_cd_mult = 1.0
 	rapid_buff_timer = 0.0
 	frost_buff_timer = 0.0
+	freeze_slow_timer = 0.0
+	last_attacker_id = ""
+	_cooldown_timer = 0.0
+	_throw_anim_timer = 0.0
+	_damage_punch = 0.0
+	_is_crouching = false
+	_touch_jump_queued = false
 	_special_timer = 0.0
+	_last_special_tenths = -1
+	_last_buff_text = "__reset__"
 	special_cooldown_updated.emit(0.0, special_cooldown)
 	_emit_buff_text()
 	combat_enabled = true
