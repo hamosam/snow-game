@@ -151,6 +151,34 @@ body {
 	color: #7ee3ff;
 }
 
+#status-text {
+	display: inline-flex;
+	align-items: baseline;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+}
+
+.wave-char {
+	display: inline-block;
+	animation: loading-wave 1.2s ease-in-out infinite;
+	text-shadow: 0 0 10px rgba(126, 227, 255, 0.45);
+}
+
+.wave-space {
+	width: 0.32em;
+}
+
+@keyframes loading-wave {
+	0%, 60%, 100% {
+		transform: translateY(0px);
+		color: #d9f1ff;
+	}
+	30% {
+		transform: translateY(-5px);
+		color: #8ce8ff;
+	}
+}
+
 .progress-track {
 	width: 100%;
 	height: 12px;
@@ -260,6 +288,28 @@ const engine = new Engine(GODOT_CONFIG);
 	const statusSize = document.getElementById('status-size');
 	const statusNotice = document.getElementById('status-notice');
 
+	let currentLabelText = '';
+	function setAnimatedStatusText(text) {
+		if (currentLabelText === text) {
+			return;
+		}
+		currentLabelText = text;
+		statusText.textContent = '';
+		Array.from(text).forEach((ch, idx) => {
+			const span = document.createElement('span');
+			if (ch === ' ') {
+				span.className = 'wave-space';
+				span.textContent = '\u00A0';
+			} else {
+				span.className = 'wave-char';
+				span.style.animationDelay = (idx * 0.08) + 's';
+				span.textContent = ch;
+			}
+			statusText.appendChild(span);
+		});
+	}
+	setAnimatedStatusText('로딩 중...');
+
 	let initializing = true;
 	let statusMode = '';
 
@@ -346,17 +396,17 @@ const engine = new Engine(GODOT_CONFIG);
 					progressFill.style.width = pct + '%';
 					statusPercent.textContent = pct + '%';
 					if (pct >= 100) {
-						statusText.textContent = '설원 준비 중...';
+						setAnimatedStatusText('설원 준비 중...');
 						statusSize.textContent = '잠시 후 로비로 입장합니다';
 					} else {
-						statusText.textContent = '로딩 중...';
+						setAnimatedStatusText('로딩 중...');
 						const curMb = (current / (1024 * 1024)).toFixed(1);
 						const totMb = (total / (1024 * 1024)).toFixed(1);
 						statusSize.textContent = curMb + ' MB / ' + totMb + ' MB';
 					}
 				} else {
 					progressFill.classList.add('indeterminate');
-					statusText.textContent = '로딩 중...';
+					setAnimatedStatusText('로딩 중...');
 					statusPercent.textContent = '';
 				}
 			},
