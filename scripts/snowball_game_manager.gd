@@ -69,6 +69,7 @@ var is_pvp_mode: bool = false
 var _in_lobby: bool = true
 var _remote_avatars: Dictionary = {}  # peer_id -> CharacterBody3D
 var _net_send_timer: float = 0.0
+var _pvp_respawn_timer: float = 0.0
 
 var current_round: int = 0
 var score: int = 0
@@ -172,6 +173,8 @@ func _ready() -> void:
 	net.remote_throw_received.connect(_on_remote_throw_received)
 	net.remote_hit_received.connect(_on_remote_hit_received)
 	net.player_eliminated_received.connect(_on_player_eliminated_received)
+	net.player_respawned_received.connect(_on_player_respawned_received)
+	net.round_timer_updated.connect(_on_pvp_round_timer_updated)
 
 	touch_ui_enabled = OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios") or DisplayServer.is_touchscreen_available()
 	_build_hud()
@@ -241,12 +244,18 @@ func _process(delta: float) -> void:
 		if _damage_vignette:
 			_damage_vignette.color = Color(0.75, 0.14, 0.2, _damage_flash_alpha * 0.45)
 
-	# Send local player transform to PvP peers at 15 Hz
+	# Send local player transform to PvP peers at 20 Hz
 	if is_pvp_mode and not _in_lobby and net and net.is_connected_to_room and net.match_active and player:
 		_net_send_timer += delta
-		if _net_send_timer >= 0.066:
+		if _net_send_timer >= 0.05:
 			_net_send_timer = 0.0
 			net.send_my_state(player.global_position, player.rotation.y, player._is_crouching, player.hp)
+
+		if _pvp_respawn_timer > 0.0:
+			_pvp_respawn_timer -= delta
+			if _pvp_respawn_timer <= 0.0:
+				_pvp_respawn_timer = 0.0
+				_do_pvp_respawn()
 
 
 func _apply_touch_mode(enabled: bool) -> void:
@@ -692,7 +701,8 @@ func _on_player_died_from(attacker_id: String) -> void:
 		_touch_controls.visible = false
 	if _crosshair_root:
 		_crosshair_root.visible = false
-	_show_banner("쓰러졌습니다!", "라운드가 끝날 때까지 관전 중...", 2.6)
+	_pvp_respawn_timer = 3.0
+	_show_banner("쓰러졌습니다!", "3초 후 다시 부활합니다...", 2.6)
 	SnowSfx.play_2d(self, "game_over", -6.0)
 	if net:
 		net.send_eliminated(attacker_id)
@@ -791,15 +801,13 @@ func _on_mouse_capture_changed(captured: bool) -> void:
 
 func _update_top_hud() -> void:
 	if is_pvp_mode and net:
-		var my_wins: int = int(net.players.get(net.my_id, {}).get("wins", 0))
-		var alive_cnt: int = 0
-		for pid in net.players.keys():
-			if bool(net.players[pid].get("alive", false)):
-				alive_cnt += 1
+		var my_info: Dictionary = net.players.get(net.my_id, {})
+		var my_wins: int = int(my_info.get("wins", 0))
+		var my_rk: int = int(my_info.get("round_kills", 0))
 		if _round_label:
-			_round_label.text = "PVP R%d (3선승)" % maxi(net.current_pvp_round, 1)
+			_round_label.text = "PVP R%d  |  %d초" % [maxi(net.current_pvp_round, 1), int(ceilf(net.round_time_left))]
 		if _enemies_label:
-			_enemies_label.text = "생존자 %d / %d" % [alive_cnt, net.players.size()]
+			_enemies_label.text = "이번 라운드 %d킬 (목표 %d)" % [my_rk, net.KILLS_TO_WIN_ROUND]
 		if _score_label:
 			_score_label.text = "내 승리 %d / %d" % [my_wins, net.WINS_TO_CHAMPION]
 		return
@@ -1565,15 +1573,22 @@ func _build_lobby_ui() -> void:
 	_lobby_room_box.add_child(_room_status_label)
 
 	var plist_panel := PanelContainer.new()
-	plist_panel.custom_minimum_size = Vector2(0, 140)
+	plist_panel.custom_minimum_size = Vector2(0, 150)
 	plist_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.05, 0.10, 0.20, 0.48), 14, 16, 12))
 	_lobby_room_box.add_child(plist_panel)
 
+	var plist_scroll := ScrollContainer.new()
+	plist_scroll.custom_minimum_size = Vector2(0, 126)
+	plist_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	plist_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	plist_panel.add_child(plist_scroll)
+
 	_room_players_label = Label.new()
 	_room_players_label.text = "참가자 목록을 불러오는 중..."
+	_room_players_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_room_players_label.add_theme_font_size_override("font_size", 15)
 	_room_players_label.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0, 0.96))
-	plist_panel.add_child(_room_players_label)
+	plist_scroll.add_child(_room_players_label)
 
 	var rbtn_row := HBoxContainer.new()
 	rbtn_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1723,6 +1738,7 @@ func _on_pvp_round_started(round_num: int, spawn_map: Dictionary) -> void:
 
 
 func _begin_pvp_round(round_num: int, spawn_map: Dictionary) -> void:
+	_pvp_respawn_timer = 0.0
 	_clear_all_dynamic_nodes()
 	_apply_round_atmosphere(round_num)
 
@@ -1747,8 +1763,41 @@ func _begin_pvp_round(round_num: int, spawn_map: Dictionary) -> void:
 
 	_apply_touch_mode(touch_ui_enabled)
 	_update_top_hud()
-	_show_banner("PVP ROUND %d" % round_num, "상대를 눈덩이로 모두 쓰러뜨리세요! (3선승)", 2.2)
+	_show_banner("PVP ROUND %d" % round_num, "60초 데스매치! 최다 킬 달성 (3초 리스폰)", 2.2)
 	SnowSfx.play_2d(self, "round_start", -5.0)
+
+
+func _do_pvp_respawn() -> void:
+	if not is_pvp_mode or _in_lobby or _game_ended or net == null or not net.match_active or net._round_ending:
+		return
+	var best_sp: Vector3 = PVP_SPAWN_POINTS[randi() % PVP_SPAWN_POINTS.size()]
+	var best_min_d: float = -1.0
+	for cand in PVP_SPAWN_POINTS:
+		var min_d: float = 999.0
+		for pid in _remote_avatars.keys():
+			var av: Node3D = _remote_avatars[pid]
+			if is_instance_valid(av) and av.get("is_alive"):
+				min_d = minf(min_d, cand.distance_to(av.global_position))
+		if min_d > best_min_d:
+			best_min_d = min_d
+			best_sp = cand
+	if player:
+		player.respawn_at(best_sp, Vector3(0.0, 0.85, 0.0))
+	_apply_touch_mode(touch_ui_enabled)
+	net.send_respawn(best_sp)
+	_show_banner("부활!", "눈싸움에 복귀했습니다!", 1.1)
+
+
+func _on_player_respawned_received(pid: String, spawn_pos: Vector3) -> void:
+	if not is_pvp_mode:
+		return
+	if _remote_avatars.has(pid) and is_instance_valid(_remote_avatars[pid]):
+		_remote_avatars[pid].reset_for_round(spawn_pos)
+
+
+func _on_pvp_round_timer_updated(_sec_left: float) -> void:
+	if is_pvp_mode and not _in_lobby and not _game_ended:
+		_update_top_hud()
 
 
 func _on_pvp_snowball_fired(origin: Vector3, vel: Vector3, dmg: float, radius: float, freeze_dur: float, splash_r: float) -> void:
@@ -1807,6 +1856,7 @@ func _on_player_eliminated_received(victim_id: String, attacker_id: String) -> v
 func _on_pvp_round_ended(winner_id: String, winner_name: String, round_num: int, match_over: bool) -> void:
 	if not is_pvp_mode:
 		return
+	_pvp_respawn_timer = 0.0
 	if player:
 		player.combat_enabled = false
 	_update_top_hud()

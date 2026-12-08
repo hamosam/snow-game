@@ -193,9 +193,9 @@ func _handle_pointer_drag(idx: int, pos: Vector2) -> void:
 		move_vector = delta / _joy_radius
 		sprint_active = (len_d >= _joy_radius * 0.85 and move_vector.y < -0.35)
 		queue_redraw()
-	elif idx == _look_finger or idx == _throw_finger:
+	elif idx == _look_finger or (idx == _throw_finger and _look_finger == -1):
 		# Guard against single-frame coordinate spikes on mobile browsers
-		if rel.length_squared() > 140.0 * 140.0:
+		if rel.length_squared() > 65.0 * 65.0:
 			return
 		# Aim while dragging right half OR while holding Throw button!
 		look_dragged.emit(rel)

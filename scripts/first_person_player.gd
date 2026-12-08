@@ -285,10 +285,6 @@ func _physics_process(delta: float) -> void:
 		_charge_time = minf(_charge_time + delta, eff_max_charge)
 		charge_changed.emit(clampf(_charge_time / eff_max_charge, 0.0, 1.0))
 
-	# Gentle magnetic aim-assist in touch mode while aiming at nearby Santa
-	if touch_mode:
-		_apply_gentle_aim_assist(delta)
-
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 

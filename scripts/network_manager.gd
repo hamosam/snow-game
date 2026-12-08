@@ -11,6 +11,12 @@ signal remote_state_received(peer_id: String, pos: Vector3, yaw: float, crouch: 
 signal remote_throw_received(peer_id: String, origin: Vector3, vel: Vector3, dmg: float, radius: float, freeze_dur: float, splash_r: float)
 signal remote_hit_received(victim_id: String, attacker_id: String, dmg: float, headshot: bool, freeze_dur: float, knock_dir: Vector3)
 signal player_eliminated_received(victim_id: String, attacker_id: String)
+signal player_respawned_received(peer_id: String, spawn_pos: Vector3)
+signal round_timer_updated(seconds_left: float)
+
+const ROUND_DURATION_SEC: float = 60.0
+const KILLS_TO_WIN_ROUND: int = 7
+const WINS_TO_CHAMPION: int = 3
 
 const MQTT_SCRIPT := preload("res://scripts/mqtt_ws_client.gd")
 
@@ -37,6 +43,8 @@ var _connect_timeout: float = 0.0
 var _heartbeat_timer: float = 0.0
 var _host_id: String = ""
 var _next_slot: int = 0
+var round_time_left: float = ROUND_DURATION_SEC
+var _round_ending: bool = false
 
 
 func _ready() -> void:
@@ -61,6 +69,14 @@ func _process(delta: float) -> void:
 			_publish_json("hb", {"id": my_id, "name": my_name})
 			if is_host:
 				_prune_stale_players()
+				if match_active and not _round_ending:
+					_publish_json("sync_t", {"t": snappedf(round_time_left, 0.2)})
+
+	if is_connected_to_room and match_active and not _round_ending:
+		round_time_left = maxf(0.0, round_time_left - delta)
+		round_timer_updated.emit(round_time_left)
+		if is_host and round_time_left <= 0.0:
+			_finish_pvp_round()
 
 
 func host_room(player_name: String) -> String:
@@ -203,24 +219,30 @@ func host_start_match() -> void:
 		return
 	match_active = true
 	current_pvp_round = 1
+	round_time_left = ROUND_DURATION_SEC
+	_round_ending = false
 	for pid in players.keys():
 		players[pid]["wins"] = 0
 		players[pid]["kills"] = 0
+		players[pid]["round_kills"] = 0
 		players[pid]["alive"] = true
 	var spawn_map: Dictionary = _build_spawn_map()
 	_broadcast_roster()
-	_publish_json("start", {"round": 1, "spawns": spawn_map})
+	_publish_json("start", {"round": 1, "spawns": spawn_map, "t": ROUND_DURATION_SEC})
 	match_started.emit(1, spawn_map)
 
 
 func host_start_next_round(round_num: int) -> void:
 	if not is_host or not is_connected_to_room:
 		return
+	round_time_left = ROUND_DURATION_SEC
+	_round_ending = false
 	for pid in players.keys():
+		players[pid]["round_kills"] = 0
 		players[pid]["alive"] = true
 	var spawn_map: Dictionary = _build_spawn_map()
 	_broadcast_roster()
-	_publish_json("round_start", {"round": round_num, "spawns": spawn_map})
+	_publish_json("round_start", {"round": round_num, "spawns": spawn_map, "t": ROUND_DURATION_SEC})
 	round_started.emit(round_num, spawn_map)
 
 
@@ -268,6 +290,15 @@ func send_eliminated(attacker_id: String) -> void:
 	_publish_json("elim", {"vid": my_id, "aid": attacker_id})
 	if is_host:
 		_handle_elimination(my_id, attacker_id)
+
+
+func send_respawn(spawn_pos: Vector3) -> void:
+	_publish_json("respawn", {
+		"p": [snappedf(spawn_pos.x, 0.01), snappedf(spawn_pos.y, 0.01), snappedf(spawn_pos.z, 0.01)]
+	})
+	if is_host and players.has(my_id):
+		players[my_id]["alive"] = true
+		_broadcast_roster()
 
 
 # --- Incoming MQTT Message Routing ---
@@ -327,16 +358,24 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 			if not is_host:
 				match_active = true
 				current_pvp_round = 1
+				_round_ending = false
+				round_time_left = float(d.get("t", ROUND_DURATION_SEC))
 				var r_num: int = int(d.get("round", 1))
 				var sp: Dictionary = d.get("spawns", {})
 				match_started.emit(r_num, sp)
 		"round_start":
 			if not is_host:
+				_round_ending = false
+				round_time_left = float(d.get("t", ROUND_DURATION_SEC))
 				var r_num: int = int(d.get("round", 1))
 				var sp: Dictionary = d.get("spawns", {})
 				round_started.emit(r_num, sp)
+		"sync_t":
+			if not is_host and match_active:
+				round_time_left = float(d.get("t", round_time_left))
 		"round_end":
 			if not is_host:
+				_round_ending = true
 				var wid: String = str(d.get("wid", ""))
 				var wname: String = str(d.get("wname", ""))
 				var r_num: int = int(d.get("round", 1))
@@ -385,52 +424,75 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 			player_eliminated_received.emit(vid, aid)
 			if is_host:
 				_handle_elimination(vid, aid)
+		"respawn":
+			var rp_arr: Array = d.get("p", [0, 0.85, 0])
+			var rpos := Vector3(float(rp_arr[0]), float(rp_arr[1]), float(rp_arr[2])) if rp_arr.size() == 3 else Vector3(0.0, 0.85, 0.0)
+			if is_host and players.has(sid):
+				players[sid]["alive"] = true
+				_broadcast_roster()
+			player_respawned_received.emit(sid, rpos)
 
 
 func _handle_elimination(victim_id: String, attacker_id: String) -> void:
-	if not is_host or not match_active:
+	if not is_host or not match_active or _round_ending:
 		return
 	if players.has(victim_id):
 		players[victim_id]["alive"] = false
 	if not attacker_id.is_empty() and attacker_id != victim_id and players.has(attacker_id):
 		players[attacker_id]["kills"] = int(players[attacker_id].get("kills", 0)) + 1
+		players[attacker_id]["round_kills"] = int(players[attacker_id].get("round_kills", 0)) + 1
 	_broadcast_roster()
 	roster_updated.emit(players)
-	_check_round_winner()
+	if not attacker_id.is_empty() and players.has(attacker_id):
+		if int(players[attacker_id].get("round_kills", 0)) >= KILLS_TO_WIN_ROUND:
+			_finish_pvp_round()
 
 
 var current_pvp_round: int = 1
-const WINS_TO_CHAMPION: int = 3
 
 
 func _check_round_winner() -> void:
 	if not is_host or not match_active:
 		return
-	var alive_ids: Array[String] = []
-	for pid in players.keys():
-		if bool(players[pid].get("alive", false)):
-			alive_ids.append(pid)
-
 	if players.size() <= 1:
+		_finish_pvp_round()
+
+
+func _finish_pvp_round() -> void:
+	if not is_host or not match_active or _round_ending:
 		return
-	if alive_ids.size() <= 1:
-		var wid: String = alive_ids[0] if alive_ids.size() == 1 else ""
-		var wname: String = str(players[wid].get("name", "무승부")) if not wid.is_empty() and players.has(wid) else "무승부"
-		if not wid.is_empty() and players.has(wid):
-			players[wid]["wins"] = int(players[wid].get("wins", 0)) + 1
-		var match_over: bool = (not wid.is_empty()) and int(players[wid].get("wins", 0)) >= WINS_TO_CHAMPION
-		var finished_round: int = current_pvp_round
-		if not match_over:
-			current_pvp_round += 1
-		else:
-			current_pvp_round = 1
-			match_active = false
-		_publish_json("round_end", {
-			"wid": wid,
-			"wname": wname,
-			"round": finished_round,
-			"over": match_over,
-			"players": players,
-		})
-		roster_updated.emit(players)
-		round_ended.emit(wid, wname, finished_round, match_over)
+	_round_ending = true
+
+	var best_id: String = ""
+	var best_rk: int = -1
+	var tie: bool = false
+	for pid in players.keys():
+		var rk: int = int(players[pid].get("round_kills", 0))
+		if rk > best_rk:
+			best_rk = rk
+			best_id = pid
+			tie = false
+		elif rk == best_rk:
+			tie = true
+
+	var wid: String = "" if (tie or best_rk <= 0) else best_id
+	var wname: String = str(players[wid].get("name", "무승부")) if not wid.is_empty() and players.has(wid) else "무승부"
+	if not wid.is_empty() and players.has(wid):
+		players[wid]["wins"] = int(players[wid].get("wins", 0)) + 1
+
+	var match_over: bool = (not wid.is_empty()) and int(players[wid].get("wins", 0)) >= WINS_TO_CHAMPION
+	var finished_round: int = current_pvp_round
+	if not match_over:
+		current_pvp_round += 1
+	else:
+		current_pvp_round = 1
+		match_active = false
+	_publish_json("round_end", {
+		"wid": wid,
+		"wname": wname,
+		"round": finished_round,
+		"over": match_over,
+		"players": players,
+	})
+	roster_updated.emit(players)
+	round_ended.emit(wid, wname, finished_round, match_over)

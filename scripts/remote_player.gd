@@ -18,8 +18,10 @@ var hp: float = 100.0
 var max_hp: float = 100.0
 var is_alive: bool = true
 var target_pos: Vector3 = Vector3.ZERO
+var target_vel: Vector3 = Vector3.ZERO
 var target_yaw: float = 0.0
 var is_crouching: bool = false
+var _since_packet: float = 0.0
 
 var _model_pivot: Node3D
 var _santa_model: Node3D
@@ -262,6 +264,14 @@ func _update_hp_bar() -> void:
 
 
 func apply_network_state(pos: Vector3, yaw: float, crouch: bool, net_hp: float) -> void:
+	var dt: float = clampf(_since_packet, 0.02, 0.25)
+	var raw_vel: Vector3 = (pos - target_pos) / dt
+	if raw_vel.length() > 14.0:
+		target_vel = Vector3.ZERO
+		global_position = pos
+	else:
+		target_vel = target_vel.lerp(raw_vel, 0.65)
+	_since_packet = 0.0
 	target_pos = pos
 	target_yaw = yaw
 	is_crouching = crouch
@@ -313,9 +323,11 @@ func _process(delta: float) -> void:
 	if _throw_anim_timer > 0.0:
 		_throw_anim_timer = maxf(0.0, _throw_anim_timer - delta)
 
+	_since_packet += delta
+	var predicted: Vector3 = target_pos + target_vel * minf(_since_packet, 0.11)
 	var prev_pos: Vector3 = global_position
-	global_position = global_position.lerp(target_pos, clampf(14.0 * delta, 0.0, 1.0))
-	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(15.0 * delta, 0.0, 1.0))
+	global_position = global_position.lerp(predicted, clampf(16.0 * delta, 0.0, 1.0))
+	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(16.0 * delta, 0.0, 1.0))
 
 	var target_sy: float = 0.72 if is_crouching else 1.0
 	_model_pivot.scale.y = lerpf(_model_pivot.scale.y, target_sy, clampf(12.0 * delta, 0.0, 1.0))
