@@ -47,6 +47,8 @@ var _next_slot: int = 0
 var round_time_left: float = ROUND_DURATION_SEC
 var _last_emitted_timer_sec: int = -1
 var _round_ending: bool = false
+var _elim_seq: int = 0
+var _seen_elims: Dictionary = {}
 
 
 func _ready() -> void:
@@ -127,6 +129,7 @@ func disconnect_room() -> void:
 	match_active = false
 	room_code = ""
 	players.clear()
+	_seen_elims.clear()
 
 
 func _start_broker_connect() -> void:
@@ -234,6 +237,8 @@ func host_start_match() -> void:
 	current_pvp_round = 1
 	round_time_left = ROUND_DURATION_SEC
 	_round_ending = false
+	_seen_elims.clear()
+	_seen_elims.clear()
 	for pid in players.keys():
 		players[pid]["wins"] = 0
 		players[pid]["kills"] = 0
@@ -250,6 +255,7 @@ func host_start_next_round(round_num: int) -> void:
 		return
 	round_time_left = ROUND_DURATION_SEC
 	_round_ending = false
+	_seen_elims.clear()
 	for pid in players.keys():
 		players[pid]["round_kills"] = 0
 		players[pid]["alive"] = true
@@ -300,9 +306,21 @@ func send_hit(victim_id: String, dmg: float, headshot: bool, freeze_dur: float, 
 
 
 func send_eliminated(attacker_id: String) -> void:
-	_publish_json("elim", {"vid": my_id, "aid": attacker_id})
+	_elim_seq += 1
+	var eid: String = "%s_%d" % [my_id, _elim_seq]
+	var payload := {"vid": my_id, "aid": attacker_id, "eid": eid}
+	_publish_json("elim", payload)
 	if is_host:
-		_handle_elimination(my_id, attacker_id)
+		_handle_elimination(my_id, attacker_id, eid)
+	else:
+		_seen_elims[eid] = true
+		# Redundant retry in case QoS-0 MQTT packet dropped
+		var tree := get_tree()
+		if tree:
+			tree.create_timer(0.35).timeout.connect(func():
+				if is_connected_to_room and match_active and not _round_ending:
+					_publish_json("elim", payload)
+			)
 
 
 func send_respawn(spawn_pos: Vector3) -> void:
@@ -362,24 +380,33 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 		"roster":
 			if not is_host:
 				_host_id = str(d.get("host", ""))
+				var active_flag: bool = bool(d.get("active", false))
 				var incoming: Variant = d.get("players", {})
 				if incoming is Dictionary:
 					players = (incoming as Dictionary).duplicate(true)
 					roster_updated.emit(players)
 				if players.has(my_id):
-					status_changed.emit("방 [%s] 입장 완료! 방장이 시작하길 기다리는 중..." % room_code, false)
+					if active_flag and not match_active:
+						match_active = true
+						_round_ending = false
+						match_started.emit(maxi(current_pvp_round, 1), _build_spawn_map())
+					else:
+						status_changed.emit("방 [%s] 입장 완료! 방장이 시작하길 기다리는 중..." % room_code, false)
 		"start":
 			if not is_host:
 				match_active = true
 				current_pvp_round = 1
 				_round_ending = false
+				_seen_elims.clear()
 				round_time_left = float(d.get("t", ROUND_DURATION_SEC))
 				var r_num: int = int(d.get("round", 1))
 				var sp: Dictionary = d.get("spawns", {})
 				match_started.emit(r_num, sp)
 		"round_start":
 			if not is_host:
+				match_active = true
 				_round_ending = false
+				_seen_elims.clear()
 				round_time_left = float(d.get("t", ROUND_DURATION_SEC))
 				var r_num: int = int(d.get("round", 1))
 				var sp: Dictionary = d.get("spawns", {})
@@ -437,9 +464,24 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 		"elim":
 			var vid: String = str(d.get("vid", sid))
 			var aid: String = str(d.get("aid", ""))
+			var eid: String = str(d.get("eid", ""))
+			if not eid.is_empty():
+				if _seen_elims.has(eid):
+					return
+				_seen_elims[eid] = true
 			player_eliminated_received.emit(vid, aid)
 			if is_host:
-				_handle_elimination(vid, aid)
+				_handle_elimination(vid, aid, eid)
+		"kill_event":
+			if not is_host:
+				var vid: String = str(d.get("vid", ""))
+				var aid: String = str(d.get("aid", ""))
+				var eid: String = str(d.get("eid", ""))
+				if not eid.is_empty():
+					if _seen_elims.has(eid):
+						return
+					_seen_elims[eid] = true
+				player_eliminated_received.emit(vid, aid)
 		"respawn":
 			var rp_arr: Array = d.get("p", [0, 0.85, 0])
 			var rpos := Vector3(float(rp_arr[0]), float(rp_arr[1]), float(rp_arr[2])) if rp_arr.size() == 3 else Vector3(0.0, 0.85, 0.0)
@@ -449,14 +491,19 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 			player_respawned_received.emit(sid, rpos)
 
 
-func _handle_elimination(victim_id: String, attacker_id: String) -> void:
+func _handle_elimination(victim_id: String, attacker_id: String, elim_id: String = "") -> void:
 	if not is_host or not match_active or _round_ending:
 		return
+	if not elim_id.is_empty():
+		if _seen_elims.has(elim_id):
+			return
+		_seen_elims[elim_id] = true
 	if players.has(victim_id):
 		players[victim_id]["alive"] = false
 	if not attacker_id.is_empty() and attacker_id != victim_id and players.has(attacker_id):
 		players[attacker_id]["kills"] = int(players[attacker_id].get("kills", 0)) + 1
 		players[attacker_id]["round_kills"] = int(players[attacker_id].get("round_kills", 0)) + 1
+	_publish_json("kill_event", {"vid": victim_id, "aid": attacker_id, "eid": elim_id})
 	_broadcast_roster()
 	roster_updated.emit(players)
 	if not attacker_id.is_empty() and players.has(attacker_id):

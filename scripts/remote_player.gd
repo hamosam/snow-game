@@ -46,6 +46,7 @@ var _hit_flash_timer: float = 0.0
 var _throw_anim_timer: float = 0.0
 var _walk_time: float = 0.0
 var _idle_time: float = 0.0
+var _ko_grace_timer: float = 0.0
 
 var _ui_root: Node3D
 var _name_label: Label3D
@@ -264,6 +265,9 @@ func _update_hp_bar() -> void:
 
 
 func apply_network_state(pos: Vector3, yaw: float, crouch: bool, net_hp: float) -> void:
+	# Recover from missed respawn packet once KO grace window has elapsed
+	if not is_alive and net_hp > 0.0 and _ko_grace_timer <= 0.0:
+		reset_for_round(pos)
 	var dt: float = clampf(_since_packet, 0.02, 0.25)
 	var raw_vel: Vector3 = (pos - target_pos) / dt
 	if raw_vel.length() > 14.0:
@@ -299,6 +303,7 @@ func play_ko_then_hide() -> void:
 	if not is_alive:
 		return
 	is_alive = false
+	_ko_grace_timer = 1.8
 	if _col_shape:
 		_col_shape.set_deferred("disabled", true)
 	var tween := create_tween().set_parallel(true)
@@ -312,6 +317,7 @@ func play_ko_then_hide() -> void:
 
 
 func reset_for_round(spawn_pos: Vector3) -> void:
+	_ko_grace_timer = 0.0
 	hp = max_hp
 	global_position = spawn_pos
 	target_pos = spawn_pos
@@ -332,6 +338,8 @@ func is_headshot_at(hit_pos: Vector3) -> bool:
 
 
 func _process(delta: float) -> void:
+	if _ko_grace_timer > 0.0:
+		_ko_grace_timer = maxf(0.0, _ko_grace_timer - delta)
 	if not is_alive:
 		return
 	_idle_time += delta

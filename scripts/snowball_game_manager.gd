@@ -123,6 +123,7 @@ var _lobby_btn: Button
 var _hint_panel: PanelContainer
 var _top_card: PanelContainer
 var _bottom_box: VBoxContainer
+var _kill_log_box: VBoxContainer
 var _hud_visible: bool = true
 
 # Lobby UI
@@ -248,8 +249,8 @@ func _process(delta: float) -> void:
 			_damage_vignette.color = Color(0.75, 0.14, 0.2, _damage_flash_alpha * 0.45)
 
 	# Send local player transform to PvP peers at 20 Hz (only while alive)
-	if is_pvp_mode and not _in_lobby and net and net.is_connected_to_room and net.match_active and player:
-		if player.combat_enabled and player.hp > 0.0:
+	if is_pvp_mode and not _in_lobby and not _game_ended and player:
+		if net and net.is_connected_to_room and net.match_active and player.combat_enabled and player.hp > 0.0:
 			_net_send_timer += delta
 			if _net_send_timer >= 0.05:
 				_net_send_timer = 0.0
@@ -278,6 +279,8 @@ func _apply_touch_mode(enabled: bool) -> void:
 	if _touch_toggle_btn:
 		_touch_toggle_btn.visible = not _in_lobby
 		_touch_toggle_btn.text = "태블릿 터치: ON (T)" if enabled else "태블릿 터치: OFF (T)"
+	if _kill_log_box:
+		_kill_log_box.visible = is_pvp_mode and not _in_lobby
 	if _touch_controls:
 		_touch_controls.visible = enabled and active_play
 		if not enabled or not active_play:
@@ -716,6 +719,7 @@ func _on_player_died_from(attacker_id: String) -> void:
 	_show_banner("쓰러졌습니다!", "3초 후 다시 부활합니다...", 2.6)
 	SnowSfx.play_2d(self, "game_over", -6.0)
 	if net:
+		_add_kill_log(attacker_id, net.my_id)
 		net.send_eliminated(attacker_id)
 
 
@@ -878,6 +882,9 @@ func _clear_all_dynamic_nodes() -> void:
 	if is_instance_valid(pickups_container):
 		for c in pickups_container.get_children():
 			c.queue_free()
+	if is_instance_valid(_kill_log_box):
+		for c in _kill_log_box.get_children():
+			c.queue_free()
 	var root := get_tree().current_scene
 	if root:
 		for child in root.get_children():
@@ -995,6 +1002,18 @@ func _build_hud() -> void:
 	_touch_toggle_btn.focus_mode = Control.FOCUS_NONE
 	_touch_toggle_btn.pressed.connect(func(): _apply_touch_mode(not touch_ui_enabled))
 	_hud.add_child(_touch_toggle_btn)
+
+	# Top-right PvP Kill Log (below touch toggle button, non-blocking)
+	_kill_log_box = VBoxContainer.new()
+	_kill_log_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_kill_log_box.offset_left = -310
+	_kill_log_box.offset_right = -18
+	_kill_log_box.offset_top = 64
+	_kill_log_box.offset_bottom = 260
+	_kill_log_box.add_theme_constant_override("separation", 6)
+	_kill_log_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_kill_log_box.visible = false
+	_hud.add_child(_kill_log_box)
 
 	# Center crosshair + hitmarker + headshot + charge bar
 	_crosshair_root = Control.new()
@@ -1726,6 +1745,9 @@ func _on_net_roster_updated(p_dict: Dictionary) -> void:
 		_host_start_btn.disabled = not enough
 		_host_start_btn.text = "대전 시작! (%d명)" % p_dict.size() if enough else "대전 시작! (2명 이상)"
 	if is_pvp_mode:
+		for pid in p_dict.keys():
+			if pid != net.my_id and not _remote_avatars.has(pid):
+				_ensure_remote_avatar(pid)
 		for existing_pid in _remote_avatars.keys():
 			if not p_dict.has(existing_pid):
 				var stale_av: Node = _remote_avatars[existing_pid]
@@ -1774,13 +1796,7 @@ func _begin_pvp_round(round_num: int, spawn_map: Dictionary) -> void:
 	for pid in net.players.keys():
 		if pid == net.my_id:
 			continue
-		var info: Dictionary = net.players[pid]
-		var slot: int = int(spawn_map.get(pid, info.get("slot", 0)))
-		var sp: Vector3 = PVP_SPAWN_POINTS[slot % PVP_SPAWN_POINTS.size()]
-		var avatar: CharacterBody3D = REMOTE_PLAYER_SCRIPT.new() as CharacterBody3D
-		remotes_container.add_child(avatar)
-		avatar.setup(pid, str(info.get("name", "상대")), slot, sp)
-		_remote_avatars[pid] = avatar
+		_ensure_remote_avatar(pid, spawn_map)
 
 	# Spawn local player at assigned slot facing center
 	if player:
@@ -1795,8 +1811,25 @@ func _begin_pvp_round(round_num: int, spawn_map: Dictionary) -> void:
 	SnowSfx.play_2d(self, "round_start", -5.0)
 
 
+func _ensure_remote_avatar(pid: String, spawn_map: Dictionary = {}) -> CharacterBody3D:
+	if _remote_avatars.has(pid) and is_instance_valid(_remote_avatars[pid]):
+		return _remote_avatars[pid]
+	if remotes_container == null or net == null or pid == net.my_id:
+		return null
+	var info: Dictionary = net.players.get(pid, {})
+	var slot: int = int(spawn_map.get(pid, info.get("slot", _remote_avatars.size())))
+	var sp: Vector3 = PVP_SPAWN_POINTS[slot % PVP_SPAWN_POINTS.size()]
+	var avatar: CharacterBody3D = REMOTE_PLAYER_SCRIPT.new() as CharacterBody3D
+	remotes_container.add_child(avatar)
+	avatar.setup(pid, str(info.get("name", "상대")), slot, sp)
+	_remote_avatars[pid] = avatar
+	return avatar
+
+
 func _do_pvp_respawn() -> void:
-	if not is_pvp_mode or _in_lobby or _game_ended or net == null or not net.match_active or net._round_ending:
+	if not is_pvp_mode or _in_lobby or _game_ended:
+		return
+	if net and net._round_ending:
 		return
 	var best_sp: Vector3 = PVP_SPAWN_POINTS[randi() % PVP_SPAWN_POINTS.size()]
 	var best_min_d: float = -1.0
@@ -1839,9 +1872,9 @@ func _on_pvp_hit_landed(victim_id: String, dmg: float, headshot: bool, freeze_du
 
 
 func _on_remote_state_received(pid: String, pos: Vector3, yaw: float, crouch: bool, net_hp: float) -> void:
-	if not is_pvp_mode or not _remote_avatars.has(pid):
+	if not is_pvp_mode or _in_lobby:
 		return
-	var avatar: CharacterBody3D = _remote_avatars[pid]
+	var avatar: CharacterBody3D = _ensure_remote_avatar(pid)
 	if is_instance_valid(avatar):
 		avatar.apply_network_state(pos, yaw, crouch, net_hp)
 
@@ -1873,15 +1906,66 @@ func _on_remote_hit_received(victim_id: String, attacker_id: String, dmg: float,
 func _on_player_eliminated_received(victim_id: String, attacker_id: String) -> void:
 	if not is_pvp_mode:
 		return
-	var v_name: String = "상대"
+	var v_name: String = _resolve_pvp_name(victim_id)
 	if _remote_avatars.has(victim_id) and is_instance_valid(_remote_avatars[victim_id]):
-		v_name = _remote_avatars[victim_id].player_name
 		_remote_avatars[victim_id].play_ko_then_hide()
+	_add_kill_log(attacker_id, victim_id)
 	if net and attacker_id == net.my_id:
 		total_kills += 1
 		SnowSfx.play_2d(self, "enemy_ko", -4.5)
 		_show_banner("처치 성공! (+1킬)", "%s 님을 쓰러뜨렸습니다!" % v_name, 1.5)
 	_update_top_hud()
+
+
+func _resolve_pvp_name(pid: String) -> String:
+	if pid.is_empty():
+		return ""
+	if net and pid == net.my_id:
+		return net.my_name
+	if net and net.players.has(pid):
+		return str(net.players[pid].get("name", "상대"))
+	if _remote_avatars.has(pid) and is_instance_valid(_remote_avatars[pid]):
+		return _remote_avatars[pid].player_name
+	return "상대"
+
+
+func _add_kill_log(attacker_id: String, victim_id: String) -> void:
+	if _kill_log_box == null or not is_pvp_mode:
+		return
+	_kill_log_box.visible = true
+	var v_name: String = _resolve_pvp_name(victim_id)
+	var a_name: String = _resolve_pvp_name(attacker_id)
+	var entry := PanelContainer.new()
+	entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	entry.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var my_kill: bool = (net != null and attacker_id == net.my_id)
+	var my_death: bool = (net != null and victim_id == net.my_id)
+	var bg := Color(0.10, 0.24, 0.36, 0.78) if my_kill else (Color(0.32, 0.10, 0.14, 0.78) if my_death else Color(0.06, 0.11, 0.20, 0.70))
+	var style := _make_glass_style(bg, 10, 12, 6)
+	style.border_color = Color(0.45, 0.90, 1.0, 0.75) if my_kill else (Color(1.0, 0.45, 0.48, 0.75) if my_death else Color(0.75, 0.90, 1.0, 0.30))
+	entry.add_theme_stylebox_override("panel", style)
+
+	var lbl := Label.new()
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_size_override("font_size", 13)
+	if a_name.is_empty() or attacker_id == victim_id:
+		lbl.text = "❄ %s 탈락" % v_name
+	else:
+		lbl.text = "%s  ▶  %s" % [a_name, v_name]
+	var col := Color(0.65, 0.96, 1.0, 1.0) if my_kill else (Color(1.0, 0.72, 0.72, 1.0) if my_death else Color(0.95, 0.98, 1.0, 0.95))
+	lbl.add_theme_color_override("font_color", col)
+	entry.add_child(lbl)
+	_kill_log_box.add_child(entry)
+
+	while _kill_log_box.get_child_count() > 4:
+		var oldest: Node = _kill_log_box.get_child(0)
+		_kill_log_box.remove_child(oldest)
+		oldest.queue_free()
+
+	var tw := entry.create_tween()
+	tw.tween_interval(4.5)
+	tw.tween_property(entry, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(entry.queue_free)
 
 
 func _on_pvp_round_ended(winner_id: String, winner_name: String, round_num: int, match_over: bool) -> void:
