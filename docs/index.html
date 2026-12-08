@@ -1,19 +1,26 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ko">
 	<head>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
 		<title>하모쌤의 스노우 파크</title>
 		<style>
+* {
+	box-sizing: border-box;
+}
+
 html, body, #canvas {
 	margin: 0;
 	padding: 0;
 	border: 0;
+	width: 100%;
+	height: 100%;
 }
 
 body {
-	color: white;
-	background-color: black;
+	color: #f4f9ff;
+	background: #071226;
+	font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
 	overflow: hidden;
 	touch-action: none;
 }
@@ -26,74 +33,203 @@ body {
 	outline: none;
 }
 
-#status, #status-splash, #status-progress {
-	position: absolute;
-	left: 0;
-	right: 0;
-}
-
-#status, #status-splash {
-	top: 0;
-	bottom: 0;
-}
-
 #status {
-	background-color: #09142e;
+	position: fixed;
+	inset: 0;
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
 	align-items: center;
+	background:
+		radial-gradient(ellipse 80% 55% at 22% 18%, rgba(48, 213, 200, 0.28), transparent 65%),
+		radial-gradient(ellipse 75% 50% at 78% 22%, rgba(92, 138, 255, 0.30), transparent 65%),
+		radial-gradient(ellipse 90% 45% at 50% 95%, rgba(165, 222, 255, 0.16), transparent 60%),
+		linear-gradient(170deg, #061022 0%, #0b1c3a 48%, #102a4c 100%);
+	z-index: 10;
 	visibility: hidden;
+	transition: opacity 0.35s ease;
 }
 
-#status-splash {
-	max-height: 100%;
-	max-width: 100%;
-	margin: auto;
+#snow-layer {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
 }
 
-#status-splash.show-image--false {
+.snowflake {
+	position: absolute;
+	top: -12px;
+	border-radius: 50%;
+	background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(210, 240, 255, 0.25) 70%, transparent 100%);
+	animation: snow-fall linear infinite;
+}
+
+@keyframes snow-fall {
+	0% {
+		transform: translate3d(0, -10vh, 0);
+		opacity: 0;
+	}
+	12% {
+		opacity: 0.9;
+	}
+	88% {
+		opacity: 0.85;
+	}
+	100% {
+		transform: translate3d(28px, 108vh, 0);
+		opacity: 0;
+	}
+}
+
+.loader-card {
+	position: relative;
+	width: min(440px, 88vw);
+	padding: 32px 28px 28px;
+	border-radius: 24px;
+	background: rgba(14, 32, 64, 0.44);
+	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: blur(14px);
+	border: 1.5px solid rgba(190, 234, 255, 0.38);
+	box-shadow:
+		0 20px 50px rgba(2, 8, 22, 0.55),
+		inset 0 1px 0 rgba(255, 255, 255, 0.25);
+	text-align: center;
+	z-index: 2;
+}
+
+.badge-snow {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 56px;
+	height: 56px;
+	margin-bottom: 12px;
+	border-radius: 18px;
+	background: linear-gradient(135deg, rgba(72, 198, 255, 0.28), rgba(130, 160, 255, 0.22));
+	border: 1px solid rgba(175, 232, 255, 0.45);
+	font-size: 28px;
+	box-shadow: 0 6px 20px rgba(45, 175, 255, 0.24);
+	animation: float-icon 2.8s ease-in-out infinite;
+}
+
+@keyframes float-icon {
+	0%, 100% { transform: translateY(0px); }
+	50% { transform: translateY(-5px); }
+}
+
+.game-title {
+	margin: 0;
+	font-size: clamp(24px, 5vw, 32px);
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: #ffffff;
+	text-shadow: 0 2px 14px rgba(56, 178, 255, 0.55);
+}
+
+.game-sub {
+	margin: 6px 0 22px;
+	font-size: 13.5px;
+	color: rgba(210, 238, 255, 0.86);
+}
+
+#status-progress-wrap {
 	display: none;
 }
 
-#status-splash.fullsize--true {
-	height: 100%;
+.progress-row {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	margin-bottom: 9px;
+	font-size: 13.5px;
+	color: #d9f1ff;
+}
+
+#status-percent {
+	font-weight: 700;
+	color: #7ee3ff;
+}
+
+#status-text {
+	display: inline-flex;
+	align-items: baseline;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+}
+
+.wave-char {
+	display: inline-block;
+	animation: loading-wave 1.2s ease-in-out infinite;
+	text-shadow: 0 0 10px rgba(126, 227, 255, 0.45);
+}
+
+.wave-space {
+	width: 0.32em;
+}
+
+@keyframes loading-wave {
+	0%, 60%, 100% {
+		transform: translateY(0px);
+		color: #d9f1ff;
+	}
+	30% {
+		transform: translateY(-5px);
+		color: #8ce8ff;
+	}
+}
+
+.progress-track {
 	width: 100%;
-	object-fit: contain;
+	height: 12px;
+	border-radius: 999px;
+	background: rgba(6, 16, 34, 0.72);
+	border: 1px solid rgba(165, 220, 255, 0.25);
+	overflow: hidden;
+	position: relative;
 }
 
-#status-splash.use-filter--false {
-	image-rendering: pixelated;
+#status-progress-fill {
+	width: 0%;
+	height: 100%;
+	border-radius: 999px;
+	background: linear-gradient(90deg, #3ec6ff 0%, #6ee7ff 50%, #9ab6ff 100%);
+	box-shadow: 0 0 14px rgba(78, 206, 255, 0.65);
+	transition: width 0.16s ease-out;
 }
 
-#status-progress, #status-notice {
-	display: none;
+#status-progress-fill.indeterminate {
+	width: 42% !important;
+	animation: indeterminate-slide 1.25s ease-in-out infinite;
 }
 
-#status-progress {
-	bottom: 10%;
-	width: 50%;
-	margin: 0 auto;
+@keyframes indeterminate-slide {
+	0% { transform: translateX(-110%); }
+	100% { transform: translateX(260%); }
+}
+
+.loading-tip {
+	margin-top: 14px;
+	font-size: 12px;
+	color: rgba(186, 220, 248, 0.72);
 }
 
 #status-notice {
-	background-color: #5b3943;
-	border-radius: 0.5rem;
-	border: 1px solid #9b3943;
-	color: #e0e0e0;
-	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
-	line-height: 1.3;
-	margin: 0 2rem;
-	overflow: hidden;
-	padding: 1rem;
+	display: none;
+	margin-top: 14px;
+	background-color: rgba(125, 42, 58, 0.78);
+	border-radius: 12px;
+	border: 1px solid rgba(255, 130, 150, 0.55);
+	color: #ffeef1;
+	font-size: 13.5px;
+	line-height: 1.45;
+	padding: 12px 14px;
 	text-align: center;
-	z-index: 1;
 }
 		</style>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
 <link rel="manifest" href="index.manifest.json">
-
 	</head>
 	<body>
 		<canvas id="canvas">
@@ -101,13 +237,29 @@ body {
 		</canvas>
 
 		<noscript>
-			Your browser does not support JavaScript.
+			JavaScript가 필요합니다.
 		</noscript>
 
 		<div id="status">
-			<img id="status-splash" class="show-image--false fullsize--true use-filter--true" src="index.png" alt="">
-			<progress id="status-progress"></progress>
-			<div id="status-notice"></div>
+			<div id="snow-layer" aria-hidden="true"></div>
+			<div class="loader-card">
+				<div class="badge-snow">❄️</div>
+				<h1 class="game-title">하모쌤의 스노우 파크</h1>
+				<p class="game-sub">오로라 설원 실시간 눈싸움</p>
+
+				<div id="status-progress-wrap">
+					<div class="progress-row">
+						<span id="status-text">로딩 중...</span>
+						<span id="status-percent">0%</span>
+					</div>
+					<div class="progress-track">
+						<div id="status-progress-fill"></div>
+					</div>
+					<div class="loading-tip" id="status-size">잠시만 기다려 주세요</div>
+				</div>
+
+				<div id="status-notice"></div>
+			</div>
 		</div>
 
 		<script src="index.js"></script>
@@ -117,9 +269,48 @@ const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
 (function () {
+	const snowLayer = document.getElementById('snow-layer');
+	for (let i = 0; i < 24; i++) {
+		const f = document.createElement('span');
+		f.className = 'snowflake';
+		const size = 4 + Math.random() * 6;
+		f.style.width = size + 'px';
+		f.style.height = size + 'px';
+		f.style.left = (Math.random() * 100) + '%';
+		f.style.animationDuration = (4.5 + Math.random() * 5.5) + 's';
+		f.style.animationDelay = (-Math.random() * 8) + 's';
+		snowLayer.appendChild(f);
+	}
+
 	const statusOverlay = document.getElementById('status');
-	const statusProgress = document.getElementById('status-progress');
+	const progressWrap = document.getElementById('status-progress-wrap');
+	const progressFill = document.getElementById('status-progress-fill');
+	const statusText = document.getElementById('status-text');
+	const statusPercent = document.getElementById('status-percent');
+	const statusSize = document.getElementById('status-size');
 	const statusNotice = document.getElementById('status-notice');
+
+	let currentLabelText = '';
+	function setAnimatedStatusText(text) {
+		if (currentLabelText === text) {
+			return;
+		}
+		currentLabelText = text;
+		statusText.textContent = '';
+		Array.from(text).forEach((ch, idx) => {
+			const span = document.createElement('span');
+			if (ch === ' ') {
+				span.className = 'wave-space';
+				span.textContent = '\u00A0';
+			} else {
+				span.className = 'wave-char';
+				span.style.animationDelay = (idx * 0.08) + 's';
+				span.textContent = ch;
+			}
+			statusText.appendChild(span);
+		});
+	}
+	setAnimatedStatusText('로딩 중...');
 
 	let initializing = true;
 	let statusMode = '';
@@ -129,12 +320,15 @@ const engine = new Engine(GODOT_CONFIG);
 			return;
 		}
 		if (mode === 'hidden') {
-			statusOverlay.remove();
+			statusOverlay.style.opacity = '0';
 			initializing = false;
+			setTimeout(() => {
+				statusOverlay.remove();
+			}, 360);
 			return;
 		}
 		statusOverlay.style.visibility = 'visible';
-		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		progressWrap.style.display = mode === 'progress' ? 'block' : 'none';
 		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
 		statusMode = mode;
 	}
@@ -157,7 +351,7 @@ const engine = new Engine(GODOT_CONFIG);
 		} else if (typeof err === 'string') {
 			setStatusNotice(err);
 		} else {
-			setStatusNotice('An unknown error occurred.');
+			setStatusNotice('알 수 없는 오류가 발생했습니다.');
 		}
 		setStatusMode('notice');
 		initializing = false;
@@ -175,7 +369,6 @@ const engine = new Engine(GODOT_CONFIG);
 			} catch (err) {
 				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
 			}
-			// There's a chance that installing the service worker would fix the issue
 			Promise.race([
 				serviceWorkerRegistrationPromise.then((registration) => {
 					if (registration != null) {
@@ -183,19 +376,16 @@ const engine = new Engine(GODOT_CONFIG);
 					}
 					return registration;
 				}).then(() => engine.installServiceWorker()),
-				// For some reason, `getRegistration()` can stall
 				new Promise((resolve) => {
 					setTimeout(() => resolve(), 2000);
 				}),
 			]).then(() => {
-				// Reload if there was no error.
 				window.location.reload();
 			}).catch((err) => {
 				console.error('Error while registering service worker:', err);
 			});
 		} else {
-			// Display the message as usual
-			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			const missingMsg = '실행에 필요한 브라우저 기능이 부족합니다:\n';
 			displayFailureNotice(missingMsg + missing.join('\n'));
 		}
 	} else {
@@ -203,11 +393,23 @@ const engine = new Engine(GODOT_CONFIG);
 		engine.startGame({
 			'onProgress': function (current, total) {
 				if (current > 0 && total > 0) {
-					statusProgress.value = current;
-					statusProgress.max = total;
+					const pct = Math.min(100, Math.round((current / total) * 100));
+					progressFill.classList.remove('indeterminate');
+					progressFill.style.width = pct + '%';
+					statusPercent.textContent = pct + '%';
+					if (pct >= 100) {
+						setAnimatedStatusText('설원 준비 중...');
+						statusSize.textContent = '잠시 후 로비로 입장합니다';
+					} else {
+						setAnimatedStatusText('로딩 중...');
+						const curMb = (current / (1024 * 1024)).toFixed(1);
+						const totMb = (total / (1024 * 1024)).toFixed(1);
+						statusSize.textContent = curMb + ' MB / ' + totMb + ' MB';
+					}
 				} else {
-					statusProgress.removeAttribute('value');
-					statusProgress.removeAttribute('max');
+					progressFill.classList.add('indeterminate');
+					setAnimatedStatusText('로딩 중...');
+					statusPercent.textContent = '';
 				}
 			},
 		}).then(() => {
@@ -218,4 +420,3 @@ const engine = new Engine(GODOT_CONFIG);
 		</script>
 	</body>
 </html>
-
