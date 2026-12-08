@@ -32,7 +32,7 @@ enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
 
 [gui]
 
-theme/custom_font="res://assets/fonts/korean_font.ttf"
+theme/custom_font="res://assets/fonts/jua.ttf"
 
 [input]
 

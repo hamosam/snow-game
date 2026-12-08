@@ -1,7 +1,7 @@
 extends CharacterBody3D
 
 const SANTA_FBX := preload("res://assets/santa_rigged/tripo_convert_74441cf0-2f50-4259-8290-5bff8f450874.fbx")
-const KOREAN_FONT: Font = preload("res://assets/fonts/korean_font.ttf")
+const KOREAN_FONT: Font = preload("res://assets/fonts/jua.ttf")
 
 const TEAM_COLORS: Array[Color] = [
 	Color(0.28, 0.85, 1.0),

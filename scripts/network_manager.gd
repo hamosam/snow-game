@@ -326,7 +326,7 @@ func _on_mqtt_message(topic: String, payload: String) -> void:
 		"start":
 			if not is_host:
 				match_active = true
-	current_pvp_round = 1
+				current_pvp_round = 1
 				var r_num: int = int(d.get("round", 1))
 				var sp: Dictionary = d.get("spawns", {})
 				match_started.emit(r_num, sp)

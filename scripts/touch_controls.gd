@@ -31,7 +31,7 @@ var _btn_jump_radius: float = 42.0
 var _btn_crouch_center: Vector2 = Vector2.ZERO
 var _btn_crouch_radius: float = 40.0
 
-var _font: Font = preload("res://assets/fonts/korean_font.ttf")
+var _font: Font = preload("res://assets/fonts/jua.ttf")
 
 
 func _ready() -> void:

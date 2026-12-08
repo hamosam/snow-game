@@ -7,6 +7,8 @@ const SNOWFALL_SCRIPT := preload("res://scripts/snowfall_fx.gd")
 const REMOTE_PLAYER_SCRIPT := preload("res://scripts/remote_player.gd")
 const SNOWBALL_SCRIPT := preload("res://scripts/snowball.gd")
 const NETWORK_SCRIPT := preload("res://scripts/network_manager.gd")
+const LOBBY_BG_TEX := preload("res://assets/ui/lobby_bg.jpg")
+const GLASS_SHADER := preload("res://assets/ui/glass_blur.gdshader")
 
 const TOTAL_CAMPAIGN_ROUNDS: int = 5
 const HOST_CREATE_PASSWORD: String = "hamosamsnow"
@@ -116,6 +118,8 @@ var _overlay_stats: Label
 var _continue_btn: Button
 var _lobby_btn: Button
 var _hint_panel: PanelContainer
+var _top_card: PanelContainer
+var _bottom_box: VBoxContainer
 var _hud_visible: bool = true
 
 # Lobby UI
@@ -248,7 +252,12 @@ func _process(delta: float) -> void:
 func _apply_touch_mode(enabled: bool) -> void:
 	touch_ui_enabled = enabled
 	var active_play: bool = not _in_lobby and not _choosing_upgrade and not _game_ended
+	if _top_card:
+		_top_card.visible = not _in_lobby
+	if _bottom_box:
+		_bottom_box.visible = not _in_lobby
 	if _touch_toggle_btn:
+		_touch_toggle_btn.visible = not _in_lobby
 		_touch_toggle_btn.text = "태블릿 터치: ON (T)" if enabled else "태블릿 터치: OFF (T)"
 	if _touch_controls:
 		_touch_controls.visible = enabled and active_play
@@ -911,15 +920,15 @@ func _build_hud() -> void:
 	_hud.add_child(_touch_controls)
 
 	# Top-left status card
-	var top_card := PanelContainer.new()
-	top_card.position = Vector2(18, 18)
-	top_card.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.11, 0.18, 0.72), 12, 16, 12))
-	top_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(top_card)
+	_top_card = PanelContainer.new()
+	_top_card.position = Vector2(18, 18)
+	_top_card.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.11, 0.18, 0.72), 12, 16, 12))
+	_top_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_top_card)
 
 	var top_vbox := VBoxContainer.new()
 	top_vbox.add_theme_constant_override("separation", 4)
-	top_card.add_child(top_vbox)
+	_top_card.add_child(top_vbox)
 
 	_round_label = Label.new()
 	_round_label.text = "ROUND 1 / 5"
@@ -1051,22 +1060,22 @@ func _build_hud() -> void:
 	_crosshair_root.add_child(_charge_bar)
 
 	# Bottom-center HP + Special status (stays clear of left joystick & right touch buttons!)
-	var bottom_box := VBoxContainer.new()
-	bottom_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_box.offset_left = -310
-	bottom_box.offset_right = 310
-	bottom_box.offset_bottom = -16
-	bottom_box.offset_top = -102
-	bottom_box.alignment = BoxContainer.ALIGNMENT_END
-	bottom_box.add_theme_constant_override("separation", 6)
-	bottom_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(bottom_box)
+	_bottom_box = VBoxContainer.new()
+	_bottom_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_bottom_box.offset_left = -310
+	_bottom_box.offset_right = 310
+	_bottom_box.offset_bottom = -16
+	_bottom_box.offset_top = -102
+	_bottom_box.alignment = BoxContainer.ALIGNMENT_END
+	_bottom_box.add_theme_constant_override("separation", 6)
+	_bottom_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_bottom_box)
 
 	var status_row := HBoxContainer.new()
 	status_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	status_row.add_theme_constant_override("separation", 10)
 	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom_box.add_child(status_row)
+	_bottom_box.add_child(status_row)
 
 	var hp_panel := PanelContainer.new()
 	hp_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.11, 0.18, 0.74), 10, 12, 8))
@@ -1119,7 +1128,7 @@ func _build_hud() -> void:
 	_hint_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_hint_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.10, 0.16, 0.58), 8, 12, 6))
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom_box.add_child(_hint_panel)
+	_bottom_box.add_child(_hint_panel)
 
 	var hint_lbl := Label.new()
 	hint_lbl.text = "좌클릭(꾹) 투척 | 우클릭 빙결폭탄 | WASD 이동 | Shift 달리기 | Space 점프 | Ctrl 엄폐 | T 태블릿UI"
@@ -1267,40 +1276,170 @@ func _build_hud() -> void:
 # LOBBY UI & PVP MULTIPLAYER LOOP
 # ==============================================================================
 
+func _style_glass_button(btn: Button, accent: Color, is_primary: bool = false) -> void:
+	var n := StyleBoxFlat.new()
+	n.bg_color = Color(accent.r, accent.g, accent.b, 0.24 if is_primary else 0.12)
+	n.corner_radius_top_left = 14
+	n.corner_radius_top_right = 14
+	n.corner_radius_bottom_left = 14
+	n.corner_radius_bottom_right = 14
+	n.border_width_left = 1
+	n.border_width_top = 1
+	n.border_width_right = 1
+	n.border_width_bottom = 1
+	n.border_color = Color(minf(accent.r + 0.25, 1.0), minf(accent.g + 0.25, 1.0), minf(accent.b + 0.25, 1.0), 0.58 if is_primary else 0.36)
+	n.shadow_color = Color(0.02, 0.06, 0.14, 0.28)
+	n.shadow_size = 8
+	n.content_margin_left = 16
+	n.content_margin_right = 16
+	n.content_margin_top = 8
+	n.content_margin_bottom = 8
+
+	var h := n.duplicate() as StyleBoxFlat
+	h.bg_color = Color(accent.r, accent.g, accent.b, 0.50 if is_primary else 0.32)
+	h.border_color = Color(0.92, 0.98, 1.0, 0.80)
+
+	var p := n.duplicate() as StyleBoxFlat
+	p.bg_color = Color(accent.r * 0.85, accent.g * 0.85, accent.b * 0.85, 0.58)
+
+	var d := n.duplicate() as StyleBoxFlat
+	d.bg_color = Color(0.15, 0.22, 0.32, 0.22)
+	d.border_color = Color(0.5, 0.65, 0.8, 0.18)
+
+	btn.add_theme_stylebox_override("normal", n)
+	btn.add_theme_stylebox_override("hover", h)
+	btn.add_theme_stylebox_override("pressed", p)
+	btn.add_theme_stylebox_override("disabled", d)
+	btn.add_theme_stylebox_override("focus", h)
+	btn.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0, 1.0))
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
+	btn.add_theme_color_override("font_disabled_color", Color(0.65, 0.75, 0.85, 0.55))
+
+
+func _style_glass_input(le: LineEdit) -> void:
+	var n := StyleBoxFlat.new()
+	n.bg_color = Color(0.04, 0.10, 0.22, 0.28)
+	n.corner_radius_top_left = 12
+	n.corner_radius_top_right = 12
+	n.corner_radius_bottom_left = 12
+	n.corner_radius_bottom_right = 12
+	n.border_width_left = 1
+	n.border_width_top = 1
+	n.border_width_right = 1
+	n.border_width_bottom = 1
+	n.border_color = Color(0.75, 0.90, 1.0, 0.32)
+	n.content_margin_left = 14
+	n.content_margin_right = 14
+	n.content_margin_top = 6
+	n.content_margin_bottom = 6
+
+	var f := n.duplicate() as StyleBoxFlat
+	f.bg_color = Color(0.07, 0.15, 0.28, 0.62)
+	f.border_color = Color(0.45, 0.88, 1.0, 0.85)
+
+	le.add_theme_stylebox_override("normal", n)
+	le.add_theme_stylebox_override("focus", f)
+	le.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0, 1.0))
+	le.add_theme_color_override("font_placeholder_color", Color(0.72, 0.84, 0.96, 0.65))
+	le.add_theme_font_size_override("font_size", 15)
+
+
+func _attach_mobile_web_prompt(le: LineEdit, prompt_title: String) -> void:
+	le.virtual_keyboard_enabled = true
+	if not (OS.has_feature("web_android") or OS.has_feature("web_ios")):
+		return
+	le.gui_input.connect(func(ev: InputEvent):
+		var tapped: bool = false
+		if ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed:
+			tapped = true
+		elif ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			tapped = true
+		if tapped and Engine.has_singleton("JavaScriptBridge"):
+			var safe_cur: String = le.text.replace("\\", "\\\\").replace("'", "\\'")
+			var res: Variant = JavaScriptBridge.eval("window.prompt('%s', '%s')" % [prompt_title, safe_cur])
+			if res != null and str(res) != "<null>":
+				le.text = str(res).substr(0, le.max_length)
+	)
+
+
 func _build_lobby_ui() -> void:
 	_lobby_overlay = ColorRect.new()
 	_lobby_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_lobby_overlay.color = Color(0.04, 0.09, 0.17, 0.72)
+	_lobby_overlay.color = Color(0.03, 0.06, 0.14, 1.0)
+	_lobby_overlay.clip_contents = true
 	_lobby_overlay.visible = false
 	_hud.add_child(_lobby_overlay)
 
+	# Aurora Snow Park background — zoomed 1.08x from top-left so bottom-right watermark is cropped out
+	var bg_tex := TextureRect.new()
+	bg_tex.texture = LOBBY_BG_TEX
+	bg_tex.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg_tex.pivot_offset = Vector2.ZERO
+	bg_tex.scale = Vector2(1.08, 1.08)
+	bg_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby_overlay.add_child(bg_tex)
+
+	# Subtle atmospheric tint for contrast
+	var tint_rect := ColorRect.new()
+	tint_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tint_rect.color = Color(0.03, 0.07, 0.16, 0.14)
+	tint_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby_overlay.add_child(tint_rect)
+
+	# Translucent Glass Frame & Drop Shadow
 	var modal := PanelContainer.new()
 	modal.set_anchors_preset(Control.PRESET_CENTER)
-	modal.offset_left = -260
-	modal.offset_right = 260
-	modal.offset_top = -230
-	modal.offset_bottom = 230
-	modal.add_theme_stylebox_override("panel", _make_glass_style(Color(0.06, 0.12, 0.22, 0.94), 18, 28, 24))
+	modal.offset_left = -265
+	modal.offset_right = 265
+	modal.offset_top = -245
+	modal.offset_bottom = 245
+	var glass_frame := StyleBoxFlat.new()
+	glass_frame.bg_color = Color(0.07, 0.16, 0.32, 0.34)
+	glass_frame.corner_radius_top_left = 24
+	glass_frame.corner_radius_top_right = 24
+	glass_frame.corner_radius_bottom_left = 24
+	glass_frame.corner_radius_bottom_right = 24
+	glass_frame.border_width_left = 1
+	glass_frame.border_width_top = 2
+	glass_frame.border_width_right = 1
+	glass_frame.border_width_bottom = 1
+	glass_frame.border_color = Color(0.85, 0.96, 1.0, 0.62)
+	glass_frame.shadow_color = Color(0.02, 0.06, 0.16, 0.42)
+	glass_frame.shadow_size = 24
+	glass_frame.content_margin_left = 30
+	glass_frame.content_margin_right = 30
+	glass_frame.content_margin_top = 26
+	glass_frame.content_margin_bottom = 26
+	modal.add_theme_stylebox_override("panel", glass_frame)
 	_lobby_overlay.add_child(modal)
 
 	var root_v := VBoxContainer.new()
 	root_v.alignment = BoxContainer.ALIGNMENT_CENTER
-	root_v.add_theme_constant_override("separation", 14)
+	root_v.add_theme_constant_override("separation", 13)
 	modal.add_child(root_v)
 
 	var title := Label.new()
-	title.text = "SNOW PARK 눈싸움"
+	title.text = "하모쌤의 스노우 파크"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 32)
-	title.add_theme_color_override("font_color", Color(0.72, 0.94, 1.0, 1.0))
+	title.add_theme_font_size_override("font_size", 38)
+	title.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+	title.add_theme_color_override("font_outline_color", Color(0.12, 0.42, 0.78, 0.75))
+	title.add_theme_constant_override("outline_size", 8)
 	root_v.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "1인칭 눈싸움 솔로 & 실시간 멀티플레이 대전"
+	sub.text = "오로라 설원 실시간 눈싸움"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 14)
-	sub.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0, 0.85))
+	sub.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0, 0.92))
 	root_v.add_child(sub)
+
+	var divider := ColorRect.new()
+	divider.custom_minimum_size = Vector2(0, 1)
+	divider.color = Color(0.82, 0.94, 1.0, 0.25)
+	root_v.add_child(divider)
 
 	# Main Lobby Menu Box
 	_lobby_menu_box = VBoxContainer.new()
@@ -1313,8 +1452,9 @@ func _build_lobby_ui() -> void:
 
 	var nick_lbl := Label.new()
 	nick_lbl.text = "닉네임"
-	nick_lbl.custom_minimum_size = Vector2(68, 0)
-	nick_lbl.add_theme_font_size_override("font_size", 16)
+	nick_lbl.custom_minimum_size = Vector2(64, 0)
+	nick_lbl.add_theme_font_size_override("font_size", 15)
+	nick_lbl.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0, 0.95))
 	nick_row.add_child(nick_lbl)
 
 	_nick_input = LineEdit.new()
@@ -1323,19 +1463,23 @@ func _build_lobby_ui() -> void:
 	_nick_input.max_length = 12
 	_nick_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_nick_input.custom_minimum_size = Vector2(0, 42)
+	_style_glass_input(_nick_input)
+	_attach_mobile_web_prompt(_nick_input, "닉네임을 입력하세요 (한글/영문/숫자)")
 	nick_row.add_child(_nick_input)
 
 	var solo_btn := Button.new()
-	solo_btn.text = "혼자 하기 (AI 산타 5라운드)"
+	solo_btn.text = "혼자 하기  (AI 산타 5라운드)"
 	solo_btn.custom_minimum_size = Vector2(0, 50)
-	solo_btn.add_theme_font_size_override("font_size", 17)
+	solo_btn.add_theme_font_size_override("font_size", 16)
+	_style_glass_button(solo_btn, Color(0.24, 0.74, 1.0), true)
 	solo_btn.pressed.connect(_start_new_game)
 	_lobby_menu_box.add_child(solo_btn)
 
 	var host_btn := Button.new()
-	host_btn.text = "멀티 대전 - 방 만들기 (PvP)"
+	host_btn.text = "멀티 대전 - 방 만들기  (PvP)"
 	host_btn.custom_minimum_size = Vector2(0, 50)
-	host_btn.add_theme_font_size_override("font_size", 17)
+	host_btn.add_theme_font_size_override("font_size", 16)
+	_style_glass_button(host_btn, Color(0.45, 0.62, 1.0), false)
 	host_btn.pressed.connect(func():
 		_host_pw_box.visible = not _host_pw_box.visible
 		if _host_pw_box.visible:
@@ -1359,12 +1503,15 @@ func _build_lobby_ui() -> void:
 	_host_pw_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_host_pw_input.custom_minimum_size = Vector2(0, 44)
 	_host_pw_input.text_submitted.connect(func(_t: String): _on_host_pvp_pressed())
+	_style_glass_input(_host_pw_input)
+	_attach_mobile_web_prompt(_host_pw_input, "방 만들기 비밀번호를 입력하세요")
 	_host_pw_box.add_child(_host_pw_input)
 
 	var host_confirm_btn := Button.new()
 	host_confirm_btn.text = "확인"
 	host_confirm_btn.custom_minimum_size = Vector2(100, 44)
-	host_confirm_btn.add_theme_font_size_override("font_size", 16)
+	host_confirm_btn.add_theme_font_size_override("font_size", 15)
+	_style_glass_button(host_confirm_btn, Color(0.32, 0.85, 0.72), true)
 	host_confirm_btn.pressed.connect(_on_host_pvp_pressed)
 	_host_pw_box.add_child(host_confirm_btn)
 
@@ -1377,12 +1524,16 @@ func _build_lobby_ui() -> void:
 	_code_input.max_length = 6
 	_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_code_input.custom_minimum_size = Vector2(0, 48)
+	_code_input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	_style_glass_input(_code_input)
+	_attach_mobile_web_prompt(_code_input, "4자리 방 코드를 입력하세요")
 	join_row.add_child(_code_input)
 
 	var join_btn := Button.new()
 	join_btn.text = "방 입장"
 	join_btn.custom_minimum_size = Vector2(120, 48)
 	join_btn.add_theme_font_size_override("font_size", 16)
+	_style_glass_button(join_btn, Color(0.28, 0.86, 0.68), false)
 	join_btn.pressed.connect(_on_join_pvp_pressed)
 	join_row.add_child(join_btn)
 
@@ -1390,7 +1541,7 @@ func _build_lobby_ui() -> void:
 	_lobby_status_label.text = ""
 	_lobby_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lobby_status_label.add_theme_font_size_override("font_size", 14)
-	_lobby_status_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4, 1.0))
+	_lobby_status_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42, 1.0))
 	_lobby_menu_box.add_child(_lobby_status_label)
 
 	# Room Waiting Box
@@ -1403,25 +1554,25 @@ func _build_lobby_ui() -> void:
 	_room_code_label.text = "방 코드: ----"
 	_room_code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_room_code_label.add_theme_font_size_override("font_size", 28)
-	_room_code_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.35, 1.0))
+	_room_code_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.42, 1.0))
 	_lobby_room_box.add_child(_room_code_label)
 
 	_room_status_label = Label.new()
 	_room_status_label.text = "연결 중..."
 	_room_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_room_status_label.add_theme_font_size_override("font_size", 14)
-	_room_status_label.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0, 0.95))
+	_room_status_label.add_theme_color_override("font_color", Color(0.78, 0.94, 1.0, 0.95))
 	_lobby_room_box.add_child(_room_status_label)
 
 	var plist_panel := PanelContainer.new()
 	plist_panel.custom_minimum_size = Vector2(0, 140)
-	plist_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.04, 0.08, 0.15, 0.78), 10, 14, 10))
+	plist_panel.add_theme_stylebox_override("panel", _make_glass_style(Color(0.05, 0.10, 0.20, 0.48), 14, 16, 12))
 	_lobby_room_box.add_child(plist_panel)
 
 	_room_players_label = Label.new()
 	_room_players_label.text = "참가자 목록을 불러오는 중..."
 	_room_players_label.add_theme_font_size_override("font_size", 15)
-	_room_players_label.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0, 0.95))
+	_room_players_label.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0, 0.96))
 	plist_panel.add_child(_room_players_label)
 
 	var rbtn_row := HBoxContainer.new()
@@ -1432,13 +1583,15 @@ func _build_lobby_ui() -> void:
 	var leave_btn := Button.new()
 	leave_btn.text = "나가기"
 	leave_btn.custom_minimum_size = Vector2(130, 48)
+	_style_glass_button(leave_btn, Color(0.95, 0.42, 0.42), false)
 	leave_btn.pressed.connect(_on_leave_room_pressed)
 	rbtn_row.add_child(leave_btn)
 
 	_host_start_btn = Button.new()
 	_host_start_btn.text = "대전 시작! (2명 이상)"
-	_host_start_btn.custom_minimum_size = Vector2(210, 48)
+	_host_start_btn.custom_minimum_size = Vector2(215, 48)
 	_host_start_btn.disabled = true
+	_style_glass_button(_host_start_btn, Color(0.28, 0.82, 1.0), true)
 	_host_start_btn.pressed.connect(func():
 		if net and net.is_host:
 			net.host_start_match()
