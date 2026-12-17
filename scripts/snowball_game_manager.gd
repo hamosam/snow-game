@@ -11,6 +11,7 @@ const LOBBY_BG_TEX := preload("res://assets/ui/lobby_bg.jpg")
 
 const TOTAL_CAMPAIGN_ROUNDS: int = 5
 const HOST_CREATE_PASSWORD: String = "hamosamsnow"
+const GAME_VERSION: String = "v1.2"
 
 const PVP_SPAWN_POINTS: Array[Vector3] = [
 	Vector3(0.0, 0.85, 14.5),
@@ -68,6 +69,11 @@ var is_pvp_mode: bool = false
 var _in_lobby: bool = true
 var _remote_avatars: Dictionary = {}  # peer_id -> CharacterBody3D
 var _net_send_timer: float = 0.0
+var _net_idle_timer: float = 0.0
+var _last_sent_pos: Vector3 = Vector3(9999.0, 9999.0, 9999.0)
+var _last_sent_yaw: float = 9999.0
+var _last_sent_crouch: bool = false
+var _last_sent_hp: float = -1.0
 var _pvp_respawn_timer: float = 0.0
 var _pvp_respawn_last_sec: int = -1
 var _banner_tween: Tween
@@ -203,6 +209,9 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+		if not touch_ui_enabled and not _in_lobby and not _game_ended and not _choosing_upgrade:
+			_apply_touch_mode(true)
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_H:
 			_hud_visible = not _hud_visible
@@ -248,13 +257,25 @@ func _process(delta: float) -> void:
 		if _damage_vignette:
 			_damage_vignette.color = Color(0.75, 0.14, 0.2, _damage_flash_alpha * 0.45)
 
-	# Send local player transform to PvP peers at 20 Hz (only while alive)
+	# Send local player transform to PvP peers at adaptive rate (only while alive)
 	if is_pvp_mode and not _in_lobby and not _game_ended and player:
 		if net and net.is_connected_to_room and net.match_active and player.combat_enabled and player.hp > 0.0:
+			var p_count: int = net.players.size()
+			var send_interval: float = 0.055 if p_count <= 6 else (0.10 if p_count <= 14 else 0.15)
 			_net_send_timer += delta
-			if _net_send_timer >= 0.05:
+			_net_idle_timer += delta
+			if _net_send_timer >= send_interval:
 				_net_send_timer = 0.0
-				net.send_my_state(player.global_position, player.rotation.y, player._is_crouching, player.hp)
+				var moved: bool = player.global_position.distance_squared_to(_last_sent_pos) > 0.002
+				var turned: bool = absf(angle_difference(player.rotation.y, _last_sent_yaw)) > 0.015
+				var state_changed: bool = moved or turned or (player._is_crouching != _last_sent_crouch) or (absf(player.hp - _last_sent_hp) > 0.4)
+				if state_changed or _net_idle_timer >= 0.45:
+					_net_idle_timer = 0.0
+					_last_sent_pos = player.global_position
+					_last_sent_yaw = player.rotation.y
+					_last_sent_crouch = player._is_crouching
+					_last_sent_hp = player.hp
+					net.send_my_state(player.global_position, player.rotation.y, player._is_crouching, player.hp)
 
 		if _pvp_respawn_timer > 0.0:
 			_pvp_respawn_timer -= delta
@@ -293,6 +314,7 @@ func _apply_touch_mode(enabled: bool) -> void:
 		player.set_touch_mode(enabled and active_play)
 	if _crosshair_root:
 		_crosshair_root.visible = (enabled or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and active_play
+		_crosshair_root.scale = Vector2(1.32, 1.32) if enabled else Vector2.ONE
 	if _mouse_prompt:
 		_mouse_prompt.visible = (not enabled) and (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED) and active_play
 
@@ -1472,7 +1494,7 @@ func _build_lobby_ui() -> void:
 	root_v.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "오로라 설원 실시간 눈싸움"
+	sub.text = "오로라 설원 실시간 눈싸움  ·  %s" % GAME_VERSION
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0, 0.92))

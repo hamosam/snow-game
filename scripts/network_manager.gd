@@ -42,6 +42,9 @@ var players: Dictionary = {}
 var _broker_idx: int = 0
 var _connect_timeout: float = 0.0
 var _heartbeat_timer: float = 0.0
+var _join_retry_timer: float = 0.0
+var _roster_dirty: bool = false
+var _roster_debounce_timer: float = 0.0
 var _host_id: String = ""
 var _next_slot: int = 0
 var round_time_left: float = ROUND_DURATION_SEC
@@ -64,9 +67,20 @@ func _process(delta: float) -> void:
 
 	if mqtt.connecting and not mqtt.is_mqtt_ready:
 		_connect_timeout += delta
-		if _connect_timeout > 6.5:
+		if _connect_timeout > 10.0:
 			_try_next_broker("서버 응답 지연, 예비 채널 연결 중...")
 	elif is_connected_to_room:
+		if not is_host and not players.has(my_id):
+			_join_retry_timer += delta
+			if _join_retry_timer >= 1.5:
+				_join_retry_timer = 0.0
+				_publish_json("join", {"id": my_id, "name": my_name})
+		if is_host and _roster_dirty:
+			_roster_debounce_timer += delta
+			if _roster_debounce_timer >= 0.35:
+				_roster_dirty = false
+				_roster_debounce_timer = 0.0
+				_publish_json("roster", {"host": my_id, "players": players, "active": match_active})
 		_heartbeat_timer += delta
 		if _heartbeat_timer >= 2.5:
 			_heartbeat_timer = 0.0
@@ -160,10 +174,11 @@ func _on_mqtt_connected() -> void:
 
 func _on_mqtt_subscribed() -> void:
 	is_connected_to_room = true
+	_join_retry_timer = 0.0
 	room_ready.emit(room_code, is_host)
 	if is_host:
 		status_changed.emit("방 코드 [%s] 대기 중 (친구에게 코드를 알려주세요!)" % room_code, false)
-		_broadcast_roster()
+		_broadcast_roster(true)
 		roster_updated.emit(players)
 	else:
 		status_changed.emit("방장 응답 대기 중...", false)
@@ -222,10 +237,15 @@ func _prune_stale_players() -> void:
 			_check_round_winner()
 
 
-func _broadcast_roster() -> void:
+func _broadcast_roster(immediate: bool = false) -> void:
 	if not is_host:
 		return
-	_publish_json("roster", {"host": my_id, "players": players, "active": match_active})
+	if immediate:
+		_roster_dirty = false
+		_roster_debounce_timer = 0.0
+		_publish_json("roster", {"host": my_id, "players": players, "active": match_active})
+	else:
+		_roster_dirty = true
 
 
 # --- Outgoing Game Messages ---
@@ -238,14 +258,13 @@ func host_start_match() -> void:
 	round_time_left = ROUND_DURATION_SEC
 	_round_ending = false
 	_seen_elims.clear()
-	_seen_elims.clear()
 	for pid in players.keys():
 		players[pid]["wins"] = 0
 		players[pid]["kills"] = 0
 		players[pid]["round_kills"] = 0
 		players[pid]["alive"] = true
 	var spawn_map: Dictionary = _build_spawn_map()
-	_broadcast_roster()
+	_broadcast_roster(true)
 	_publish_json("start", {"round": 1, "spawns": spawn_map, "t": ROUND_DURATION_SEC})
 	match_started.emit(1, spawn_map)
 
@@ -260,7 +279,7 @@ func host_start_next_round(round_num: int) -> void:
 		players[pid]["round_kills"] = 0
 		players[pid]["alive"] = true
 	var spawn_map: Dictionary = _build_spawn_map()
-	_broadcast_roster()
+	_broadcast_roster(true)
 	_publish_json("round_start", {"round": round_num, "spawns": spawn_map, "t": ROUND_DURATION_SEC})
 	round_started.emit(round_num, spawn_map)
 

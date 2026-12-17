@@ -23,8 +23,8 @@ func connect_broker(url: String) -> Error:
 	client_id = "snow_pvp_%d_%d" % [randi() % 999999, Time.get_ticks_msec() % 100000]
 	ws = WebSocketPeer.new()
 	ws.supported_protocols = PackedStringArray(["mqtt"])
-	ws.inbound_buffer_size = 131072
-	ws.outbound_buffer_size = 131072
+	ws.inbound_buffer_size = 262144
+	ws.outbound_buffer_size = 262144
 	var err: Error = ws.connect_to_url(url)
 	connecting = (err == OK)
 	return err
@@ -121,13 +121,15 @@ func _send_ping() -> void:
 
 
 func _process_rx_buffer() -> void:
-	while rx_buffer.size() >= 2:
-		var header: int = rx_buffer[0]
+	var read_offset: int = 0
+	var buf_size: int = rx_buffer.size()
+	while buf_size - read_offset >= 2:
+		var header: int = rx_buffer[read_offset]
 		var mult: int = 1
 		var rem_len: int = 0
-		var idx: int = 1
+		var idx: int = read_offset + 1
 		var complete_len: bool = false
-		while idx < rx_buffer.size():
+		while idx < buf_size:
 			var b: int = rx_buffer[idx]
 			rem_len += (b & 0x7F) * mult
 			idx += 1
@@ -135,17 +137,17 @@ func _process_rx_buffer() -> void:
 				complete_len = true
 				break
 			mult *= 128
-			if idx > 4:
+			if idx - read_offset > 5:
 				rx_buffer.clear()
 				return
 		if not complete_len:
-			return
+			break
 		var total_len: int = idx + rem_len
-		if rx_buffer.size() < total_len:
-			return
+		if buf_size < total_len:
+			break
 
 		var payload_bytes: PackedByteArray = rx_buffer.slice(idx, total_len)
-		rx_buffer = rx_buffer.slice(total_len)
+		read_offset = total_len
 
 		var ptype: int = header & 0xF0
 		if ptype == 0x20:
@@ -159,6 +161,12 @@ func _process_rx_buffer() -> void:
 			mqtt_subscribed.emit()
 		elif ptype == 0xD0:
 			pass
+
+	if read_offset > 0:
+		if read_offset >= buf_size:
+			rx_buffer.clear()
+		else:
+			rx_buffer = rx_buffer.slice(read_offset)
 
 
 func _handle_publish(header: int, data: PackedByteArray) -> void:

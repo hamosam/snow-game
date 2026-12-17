@@ -47,6 +47,7 @@ var _throw_anim_timer: float = 0.0
 var _walk_time: float = 0.0
 var _idle_time: float = 0.0
 var _ko_grace_timer: float = 0.0
+var _anim_lod_tick: int = 0
 
 var _ui_root: Node3D
 var _name_label: Label3D
@@ -63,17 +64,12 @@ func setup(p_peer_id: String, p_name: String, slot_idx: int, start_pos: Vector3)
 	is_alive = true
 
 	var col: Color = TEAM_COLORS[slot_idx % TEAM_COLORS.size()]
-	_tint_mat = StandardMaterial3D.new()
-	_tint_mat.albedo_color = Color(col.r, col.g, col.b, 0.24)
-	_tint_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_tint_mat.emission_enabled = true
-	_tint_mat.emission = col
-	_tint_mat.emission_energy_multiplier = 0.35
+	_tint_mat = null
 
 	if _name_label:
 		_name_label.text = player_name
-		_name_label.modulate = col.lerp(Color.WHITE, 0.45)
-	_apply_overlay(_tint_mat)
+		_name_label.modulate = col.lerp(Color.WHITE, 0.38)
+	_apply_overlay(null)
 	_update_hp_bar()
 
 
@@ -279,8 +275,9 @@ func apply_network_state(pos: Vector3, yaw: float, crouch: bool, net_hp: float) 
 	target_pos = pos
 	target_yaw = yaw
 	is_crouching = crouch
-	hp = net_hp
-	_update_hp_bar()
+	if absf(hp - net_hp) > 0.1:
+		hp = net_hp
+		_update_hp_bar()
 
 
 func trigger_throw_anim() -> void:
@@ -366,7 +363,18 @@ func _process(delta: float) -> void:
 	if walk_w > 0.05:
 		_walk_time += delta * (4.5 + move_speed_est * 1.8)
 
-	_animate_skeleton(delta, walk_w)
+	_anim_lod_tick += 1
+	var cam := get_viewport().get_camera_3d()
+	var cam_dist: float = global_position.distance_to(cam.global_position) if cam else 0.0
+	if _ui_root:
+		_ui_root.visible = cam_dist <= 22.0
+	if cam_dist <= 12.0:
+		_animate_skeleton(delta, walk_w)
+	elif cam_dist <= 22.0:
+		if (_anim_lod_tick % 2) == 0:
+			_animate_skeleton(delta * 2.0, walk_w)
+	elif (_anim_lod_tick % 4) == 0:
+		_animate_skeleton(delta * 4.0, walk_w)
 
 
 func _animate_skeleton(delta: float, walk_w: float) -> void:

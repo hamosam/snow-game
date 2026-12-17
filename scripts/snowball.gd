@@ -128,13 +128,14 @@ func _physics_process(delta: float) -> void:
 	velocity.y -= gravity * delta
 	var next_pos: Vector3 = prev_pos + velocity * delta
 
-	# Lightweight snow trail for readability & dodging
-	_trail_timer += delta
-	var is_mobile_perf: bool = OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
-	var trail_interval: float = 0.085 if is_mobile_perf else 0.05
-	if _trail_timer >= trail_interval:
-		_trail_timer = 0.0
-		_spawn_trail_dot(prev_pos)
+	# Lightweight snow trail for readability & dodging (skip remote trails in large rooms)
+	if not (is_remote_visual and get_tree().get_nodes_in_group("remote_players").size() >= 6):
+		_trail_timer += delta
+		var is_mobile_perf: bool = OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
+		var trail_interval: float = 0.085 if is_mobile_perf else 0.05
+		if _trail_timer >= trail_interval:
+			_trail_timer = 0.0
+			_spawn_trail_dot(prev_pos)
 
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(prev_pos, next_pos)
